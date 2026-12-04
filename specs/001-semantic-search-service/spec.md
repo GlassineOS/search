@@ -99,9 +99,9 @@ asks, **Then** it gets a plain "unavailable" and can carry on without it.
   them, not when they are read. The service reads them as FR-021 says. An owner can ask how
   much of a collection is read (the index state: documents read, waiting, and the model
   they were read with).
-- **FR-005**: A collection has a quota (documents and total size), stated in the interface
-  and reported to the owner when it is reached. A service-wide quota stops one app from
-  using the device's storage.
+- **FR-005**: Quotas are per app, across all of its collections: by default 100,000
+  documents and 200 MB of index. The person adjusts them per app in Settings. A quota is
+  reported to the owner when it is reached, and the limits are stated in the interface.
 
 ### Queries
 
@@ -145,7 +145,9 @@ asks, **Then** it gets a plain "unavailable" and can carry on without it.
   (and the owner's own deletion, backup and encryption rules would no longer cover it);
   results only need ids, because the owner can show its own data; and vectors of a
   document are cheap to keep. The cost: the service can't re-read documents alone (FR-022).
-  The fingerprint lets the owner's resubmission skip documents that haven't changed.
+  The fingerprint lets the owner's resubmission skip documents that haven't changed. The
+  service keeps no text copy in any form, not even as an option: not encrypted, not per
+  collection, not for apps that ask.
 - **FR-015**: Vectors of text can be partly turned back into text, so the service treats
   them as the text's equal in privacy: stored in the owner's session area, readable only by
   the service, covered by whatever protection the person's data has (FR-017), and removed
@@ -162,8 +164,10 @@ asks, **Then** it gets a plain "unavailable" and can carry on without it.
 
 ### The model
 
-- **FR-020**: There is **one model** for the system: a multilingual embedding model, with
-  English and German as the requirement, small enough for the system's slowest supported
+- **FR-020**: There is **one small model** for the system: a multilingual embedding model,
+  English and German at least, chosen by measuring a few candidates on mixed English and
+  German questions with known answers: the best retrieval quality on both languages
+  within the size limits decides. It is small enough for the system's slowest supported
   device (the order of 100 MB on disk and a few hundred megabytes of memory while in use,
   to be settled in the plan), under an open licence the project's rules accept, pinned by
   revision and checksum, working with no network. It is loaded only while work needs it,
@@ -178,8 +182,8 @@ asks, **Then** it gets a plain "unavailable" and can carry on without it.
 - **FR-022**: **Model upgrades re-read in the background.** When the system's model changes,
   each collection keeps answering with the vectors it has, while the service asks the
   collection's owner to hand its documents again (a resubmission, FR-004). The owner is
-  started when the service needs it (or at its next start) and answers by resubmitting at its
-  chosen pace. The old and new vectors of a collection live side by side until it is
+  started when the service needs it (or at its next start) and answers by resubmitting when
+  the device is idle or charging. The old and new vectors of a collection live side by side until it is
   fully re-read; queries use the vectors of the model the collection finished with, and
   the old model stays installed until no collection needs it. A collection whose owner
   doesn't answer keeps working with the old model; the system's settings say so.
@@ -188,8 +192,10 @@ asks, **Then** it gets a plain "unavailable" and can carry on without it.
 
 ### Interface
 
-- **FR-030**: The service is reached by other apps through a stable system interface with
-  these functions: make and remove a collection; submit documents; remove documents; query;
+- **FR-030**: The service runs in the person's session and the system starts it on demand,
+  when an app first calls it; it holds nothing while no app uses it (FR-040). Each collection
+  is tied to the app that created it (FR-010, FR-032). It is reached by other apps through a
+  stable system interface with these functions: make and remove a collection; submit documents; remove documents; query;
   ask the index state; share and unshare; list the caller's own collections. The
   interface is versioned (this spec's contract table) and refuses a caller it doesn't know
   at its version with a plain error.
@@ -263,10 +269,12 @@ measured by the person with the plan's figures.
 - Searching documents the service doesn't hold, apps' files and the whole device's files
   as a feature: each app decides what it submits.
 - Training, fine-tuning or choosing the model per app.
+- The documentation search keeps its own models (decision 0011); this service's model is
+  separate.
 - Searching across collections or across apps.
 - Fetching or storing anything over the network.
 - The documentation search itself (decision 0011 and the existing tools) and the choice of
-  its models, except that the service's model is chosen with the same rules.
+  its models.
 
 ## Key entities
 
@@ -301,27 +309,16 @@ measured by the person with the plan's figures.
 - The system can tell the service which app is calling and which session it is in.
 - The system tells the service whether the device is idle, charging and low on battery.
 - Apps can be started by the system to answer a resubmission request.
-- One model is enough for English and German; where not, it is an open question below.
+- One small multilingual model is enough for English and German; the measurement of FR-020
+  decides which.
+- The system's session message bus (D-Bus) offers one service name, the caller's identity
+  and activation on demand, which FR-030 and FR-032 rely on.
 - The person's data area is protected by the system (encryption at rest).
 
 ## Open questions
 
-- **Model choice for German.** The two models of decision 0011 (an 8 MB static model and
-  a small English transformer) are English-first; the service needs a multilingual model
-  that also does German well (and is under an accepted licence, small enough for the
-  slowest device). Candidates to be measured on a German-and-English set in the plan; the
-  quality of mixed-language entries decides.
-- **Interface form.** The system message bus suggests itself (one name, per-caller
-  identity from the bus, activation on demand), but it is left to the plan, including the
-  command-line tool's route.
-- **Text kept or not.** FR-014 keeps no text; the cost is the owner's resubmission on model
-  upgrades. Whether this is acceptable for apps that can't be started on demand, or
-  whether the service should keep an opt-in encrypted text copy per collection.
-- **Quotas.** Actual numbers (documents, megabytes, text length).
 - **A person's search across apps** (one box that asks every collection the person
   owns): out of scope here; whether it is wanted.
-- **A shared device model between the search for documentation (decision 0011) and
-  this service**: whether the documentation search can use the same model later.
 
 ## Success criteria
 
