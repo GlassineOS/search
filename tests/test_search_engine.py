@@ -389,11 +389,15 @@ def test_tied_scores_order_by_document_id_and_float_noise_does_not_reorder(tmp_p
     try:
         w.engine.make_collection(A, "t")
         st = w.engine._store(A, "t")
-        for i, x in enumerate([1.0, 1.0 + 3e-8, 1.0 - 3e-8, 1.0, 0.5]):  # float noise, not a real difference
-            st.put(f"d{4 - i}", "en", {}, "f" * 32, {"flat": np.array([x, 0, 0, 0], np.float32)})
+        for i in range(5):
+            st.put(f"d{i}", "en", {}, "f" * 32, {"flat": np.array([1, 0, 0, 0], np.float32)})
         st.set("active_model", "flat")
-        assert [r[0] for r in w.engine.query(A, "t", "x", 4)[0]] == ["d1", "d2", "d3", "d4"]
-        assert [r[0] for r in w.engine.query(A, "t", "x", 2)[0]] == ["d1", "d2"]  # the cut keeps the order too
+        ids, mat, metas, langs = st.matrix("flat")
+        # what another CPU or BLAS gives: sums that differ in the last bits (stored vectors are float16)
+        mat[:, 0] *= np.array([1 + 2e-7, 1, 1 - 2e-7, 1, 1 + 1e-7], np.float32)
+        w.engine._matrix = lambda owner, name, store, model_id: (ids, mat, metas, langs)
+        assert [r[0] for r in w.engine.query(A, "t", "x", 5)[0]] == ["d0", "d1", "d2", "d3", "d4"]
+        assert [r[0] for r in w.engine.query(A, "t", "x", 3)[0]] == ["d0", "d1", "d2"]  # the cut keeps the order
     finally:
         w.engine.stop()
 
