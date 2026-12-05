@@ -9,13 +9,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
 import sys
+from pathlib import Path
 
 from jeepney import DBusAddress, MessageType, new_method_call
 from jeepney.io.blocking import open_dbus_connection
 
 from . import BUS_NAME, IFACE, OBJECT_PATH
 from .errors import ERROR_PREFIX
+from .identity import app_id_from_cgroup
+
+CLI_APP_ID = "org.glassine.SearchCli"
+_SCOPE_MARK = "GLASSINE_SEARCH_CLI_SCOPED"
 
 ADDR = DBusAddress(OBJECT_PATH, bus_name=BUS_NAME, interface=IFACE)
 
@@ -73,6 +80,44 @@ def call(conn, member, sig="", body=()):
     return reply.body
 
 
+def in_cli_scope(cgroup: Path = Path("/proc/self/cgroup")) -> bool:
+    try:
+        return app_id_from_cgroup(cgroup.read_text()) == CLI_APP_ID
+    except OSError:
+        return False
+
+
+def ensure_identity(argv, cgroup: Path = Path("/proc/self/cgroup"), execve=os.execve, which=shutil.which,
+                    environ=os.environ) -> int | None:
+    """Make sure this process runs in the CLI's own app scope (FR-032/FR-033).
+
+    Not in the scope: re-exec under ``systemd-run --user --scope`` with the unit name the
+    resolver maps to CLI_APP_ID. Returns an exit code when that is impossible (never goes on
+    unidentified); returns None when the process is in the scope and may continue.
+    """
+    if in_cli_scope(cgroup):
+        return None
+    if environ.get(_SCOPE_MARK):
+        print("unavailable: the command did not end up in its systemd scope", file=sys.stderr)
+        return 3
+    run = which("systemd-run")
+    if not run:
+        print("unavailable: systemd-run not found; the command needs a systemd user session "
+              "to be identified", file=sys.stderr)
+        return 3
+    unit = f"app-glassine-{CLI_APP_ID}-{os.getpid()}.scope"
+    env = dict(environ)
+    env[_SCOPE_MARK] = "1"
+    cmd = [run, "--user", "--scope", "--quiet", f"--unit={unit}", "--",
+           sys.executable, "-m", "glassine_search.cli", *argv]
+    try:
+        execve(run, cmd, env)
+    except OSError as e:
+        print(f"unavailable: cannot start systemd-run ({e.strerror})", file=sys.stderr)
+        return 3
+    return 3  # pragma: no cover
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="glassine-search", description=__doc__)
     ap.add_argument("--json", action="store_true", help="machine-readable output")
@@ -86,6 +131,9 @@ def main(argv=None) -> int:
     s = sub.add_parser("state", help="how much of a collection is read")
     s.add_argument("collection", help="NAME, or OWNER-APP-ID:NAME for one shared with you")
     a = ap.parse_args(argv)
+    rc = ensure_identity(sys.argv[1:] if argv is None else list(argv))
+    if rc is not None:
+        return rc
     try:
         conn = open_dbus_connection(bus="SESSION")
     except Exception as e:

@@ -28,6 +28,12 @@ A, B, SETTINGS = "org.example.Alpha", "org.example.Beta", "org.glassine.Settings
 ERR = "org.glassine.Search1.Error."
 
 
+@pytest.fixture(autouse=True)
+def _cli_already_identified(monkeypatch):
+    """The bus tests inject the identity themselves; the scope re-exec has its own tests."""
+    monkeypatch.setattr(cli, "ensure_identity", lambda argv: None)
+
+
 class BusError(Exception):
     def __init__(self, name, text):
         super().__init__(f"{name}: {text}")

@@ -114,7 +114,8 @@ are not part of this repository.
 `glassine_search/` is the on-device service that lets any app search its own data by meaning
 without carrying a model (spec 001): `org.glassine.Search1` on the session bus, per-app private
 collections of vectors, ids and metadata (never the text), gentle background indexing, and
-`glassine-search` for the person's own collections. The messages are in
+`glassine-search` for the CLI's own collections (it runs itself in a systemd user scope named
+`app-glassine-org.glassine.SearchCli-<pid>.scope`, which gives it its app identity). The messages are in
 [`glassine_search/org.glassine.Search1.xml`](glassine_search/org.glassine.Search1.xml); how it
 works, the model measurement and the assumptions are in [docs/service.md](docs/service.md).
 Install the extra with `pip install ".[service]"`.

@@ -155,7 +155,7 @@ model replaces `glassine_search.identity.Resolver`.
 
 | Caller | Main interface | Admin |
 |---|---|---|
-| an app (or the CLI, as whatever app the system says it is) | its own collections; shared ones read-only | `NotAllowed` |
+| an app, or the CLI (as app `org.glassine.SearchCli`, see below) | its own collections; shared ones read-only | `NotAllowed` |
 | the settings app (`org.glassine.Settings`, configurable) | as an app | list, quotas, delete, app removal, models in use; no queries |
 | a process the resolver cannot place as an app | `UnknownCaller` | `NotAllowed` |
 
@@ -175,8 +175,11 @@ The code does the safer reading and says so.
 1. **Waiting text vs. FR-014.** Text of documents not yet read is held in memory only
    (see "What is kept"): a restart loses it, the documents show as `lost`, and the owner is asked to resubmit
    (`ResubmitRequested(restart)`). That is how "nothing is lost" is met without keeping text.
-2. **FR-033's CLI needs an app identity.** A bare terminal is not an app, so it is refused; the
-   system's app model decides which identity a command-line tool runs as.
+2. **FR-033's CLI needs an app identity.** A bare terminal is not an app. `glassine-search` re-executes
+   itself under `systemd-run --user --scope --unit=app-glassine-org.glassine.SearchCli-<pid>.scope`, which
+   the resolver reads as app `org.glassine.SearchCli`. It sees that app's own collections and those
+   shared with it, not the collections of the person's other apps. Without `systemd-run` or a systemd user
+   session it stops with `unavailable` (exit 3) and never connects unidentified.
 3. **FR-011 / FR-005 settings** are the Admin interface only; the Settings UI is not here.
 
 ## Not done here
