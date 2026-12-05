@@ -93,6 +93,7 @@ make check            # offline: synthetic model, sample pages, Python and JS pa
 make check-models     # with the real models (downloads them once; HF=1 to allow Hugging Face)
 make check-browser    # the worker swap in headless Chromium (Playwright)
 make check-github     # other repositories' pages: our anchors against GitHub's (network)
+make check-perf       # the 10,000-document timing test (skipped by `check`; GLASSINE_SEARCH_PERF=1)
 ```
 
 `check-browser` builds a small site with Material, types into its search box and checks

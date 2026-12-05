@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The search service's core at host level (spec 001, Acceptance): stand-in model, fake clock."""
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -373,6 +374,30 @@ def test_model_upgrade_rereads_in_the_background(tmp_path):
         e.stop()
 
 
+def test_tied_scores_order_by_document_id_and_float_noise_does_not_reorder(tmp_path):
+    from glassine_search.model import Embedder
+
+    class Flat(Embedder):
+        id, dims = "flat", 4
+
+        def embed(self, texts, kind):
+            return np.tile(np.array([1, 0, 0, 0], np.float32), (len(texts), 1))
+
+    ms = ModelStore(tmp_path / "none")
+    ms.register(Flat(), 1)
+    w = World(tmp_path, models=ms)
+    try:
+        w.engine.make_collection(A, "t")
+        st = w.engine._store(A, "t")
+        for i, x in enumerate([1.0, 1.0 + 3e-8, 1.0 - 3e-8, 1.0, 0.5]):  # float noise, not a real difference
+            st.put(f"d{4 - i}", "en", {}, "f" * 32, {"flat": np.array([x, 0, 0, 0], np.float32)})
+        st.set("active_model", "flat")
+        assert [r[0] for r in w.engine.query(A, "t", "x", 4)[0]] == ["d1", "d2", "d3", "d4"]
+        assert [r[0] for r in w.engine.query(A, "t", "x", 2)[0]] == ["d1", "d2"]  # the cut keeps the order too
+    finally:
+        w.engine.stop()
+
+
 def test_an_owner_who_never_answers_keeps_the_old_model(tmp_path):
     ms = ModelStore(tmp_path / "none")
     ms.register(StandIn("standin-1"), 1)
@@ -584,6 +609,8 @@ def test_stopping_refuses_with_a_reason(w):
 
 
 # ---------------------------------------------------------------- 10,000 documents (FR-007, FR-041, FR-042)
+@pytest.mark.skipif(not os.environ.get("GLASSINE_SEARCH_PERF"),
+                    reason="timing test: GLASSINE_SEARCH_PERF=1 (make check-perf)")
 def test_a_collection_of_ten_thousand_documents_answers_fast_and_is_small(tmp_path):
     import time
 

@@ -31,6 +31,7 @@ from .schedule import PowerState
 from .store import Store
 
 KEPT = "kept"
+TIE_DECIMALS = 6  # scores equal to this many decimals tie (then by document id)
 PART_CAP = 256  # parts of one very long text (Edge cases)
 
 
@@ -567,8 +568,16 @@ class Engine:
             keep = np.fromiter((_matches(m, flt) for m in metas), dtype=bool, count=len(metas))
             scores = np.where(keep, scores, -np.inf)
         k = min(limit, len(ids))
-        top = np.argpartition(-scores, k - 1)[:k] if k < len(ids) else np.arange(len(ids))
-        order = sorted(top, key=lambda i: (-scores[i], ids[i]))
+        # Equal scores order by document id. Scores that differ only by float rounding (the
+        # matrix product sums in another order per CPU and BLAS) count as equal: compare them
+        # rounded, and take every candidate tied with the k-th score, not an arbitrary few.
+        key = np.round(scores, TIE_DECIMALS)
+        if k < len(ids):
+            kth = np.partition(-key, k - 1)[k - 1]
+            top = np.flatnonzero(-key <= kth)
+        else:
+            top = np.arange(len(ids))
+        order = sorted(top, key=lambda i: (-key[i], ids[i]))[:k]
         res = [(ids[i], float(scores[i]), metas[i]) for i in order if np.isfinite(scores[i])]
         self._last_query = self.mono()
         return res, state
