@@ -560,3 +560,14 @@ def test_a_collection_of_ten_thousand_documents_answers_fast_and_is_small(tmp_pa
         assert size < 1500 * 10_000  # about a kilobyte per document at 384 dimensions
     finally:
         w.engine.stop()
+
+
+def test_maintenance_before_exit_reclaims_removed_documents(w):
+    fill(w, docs=[doc("zz-removed-id-77", "the garden"), doc("zz-kept-id-88", "a train")])
+    w.engine.remove_documents(A, "notes", ["zz-removed-id-77"])
+    st = w.engine._store(A, "notes")
+    assert st.get("dirty") == "1"
+    w.engine.maintenance(only_dirty=True)
+    assert st.get("dirty") is None
+    blob = all_bytes(w.root)
+    assert b"zz-removed-id-77" not in blob and b"zz-kept-id-88" in blob

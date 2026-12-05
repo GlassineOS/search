@@ -754,10 +754,14 @@ class Engine:
             return len(names)
 
     # ------------------------------------------------------------------ maintenance (FR-016)
-    def maintenance(self) -> None:
+    def maintenance(self, only_dirty: bool = False) -> None:
+        """Reclaim the space of removed documents (FR-016). only_dirty: just what was changed, for
+        the moment before the service exits (it may not run again for a day)."""
         with self.lock:
             for app, name in self.reg.execute("SELECT app, name FROM collections").fetchall():
                 self._store(app, name).maintenance()
+            if only_dirty:
+                return
             self.reg.execute("VACUUM")
             self.reg.execute("INSERT INTO state(k,v) VALUES('maintenance',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
                              (self.clock().isoformat(),))

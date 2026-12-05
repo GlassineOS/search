@@ -370,7 +370,10 @@ def main(argv=None) -> int:
         svc.serve()
     finally:
         svc.stop()
-        engine.stop()
+        try:
+            engine.maintenance(only_dirty=True)
+        finally:
+            engine.stop()
     return 0
 
 
