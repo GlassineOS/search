@@ -1,6 +1,6 @@
 {
  "version": 1,
- "note": "The model of the system search service (spec 001 FR-020), chosen by tools/measure-embedding-models.py. Files are fetched from Hugging Face at the pinned revision; never committed. The int8 file is derived (recipe below); its hash depends on the onnxruntime version.",
+ "note": "The model of the system search service (spec 001 FR-020), chosen by tools/measure-embedding-models.py. Files are fetched from Hugging Face at the pinned revision; never committed. The int8 file is derived (recipe below); its hash is that of the recipe run with the versions given and may differ with others (the service checks the file size from model.json).",
  "model": {
   "id": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
   "revision": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
@@ -16,7 +16,6 @@
     "sha256": "10f7a088420252b26caf819236ca2c9d2987afd0fc06fec7553b542a5655a05a"
    }
   ],
-  "recipe": "onnxruntime.quantization.quantize_dynamic(weight_type=QInt8)",
   "manifest": {
    "id": "paraphrase-multilingual-MiniLM-L12-v2-int8",
    "generation": 1,
@@ -87,6 +86,17 @@
     "zh-cn",
     "zh-tw"
    ]
-  }
+  },
+  "derived": [
+   {
+    "path": "model.int8.onnx",
+    "from": "onnx/model.onnx",
+    "recipe": "onnxruntime.quantization.quantize_dynamic(weight_type=QInt8)",
+    "onnxruntime": "1.32.0",
+    "onnx": "1.23.2",
+    "sha256": "ca4bc1b2ade991d771f2abd59bcafd4164f907ccfa18d7437cb5900737800f82",
+    "size": 118167673
+   }
+  ]
  }
 }

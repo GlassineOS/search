@@ -23,7 +23,7 @@ from typing import Callable
 import numpy as np
 
 from . import schedule as sched
-from .errors import (InvalidArgument, ModelUnavailable, NotAllowed, NotYours, OverQuota,
+from .errors import (SearchError, InvalidArgument, ModelUnavailable, NotAllowed, NotYours, OverQuota,
                      ServiceStopped, StorageFull, TextTooLarge, UnknownCollection)
 from .limits import APP_RE, FIELD_RE, LANG_RE, LIMITS, NAME_RE
 from .model import ModelStore, normalize
@@ -199,11 +199,20 @@ class Engine:
             row = self._row(app, name)
             if row is None:
                 raise UnknownCollection(f"no collection {name!r}")
+            self._check_location(app, Path(row[0]))
             st = Store(Path(row[0]))
             self._stores[key] = st
             self._queues.setdefault(key, OrderedDict())
             self._ver.setdefault(key, 0)
         return st
+
+    def _each(self):
+        """(app, name, store) of every collection that can be opened; a broken one is skipped."""
+        for app, name in self.reg.execute("SELECT app, name FROM collections").fetchall():
+            try:
+                yield app, name, self._store(app, name)
+            except SearchError:
+                continue
 
     def _bump(self, key) -> None:
         self._ver[key] = self._ver.get(key, 0) + 1
@@ -213,7 +222,7 @@ class Engine:
     def _touch_owner(self, app: str) -> None:
         self.reg.execute("UPDATE collections SET kept=0 WHERE app=? AND kept=1", (app,))
 
-    def _resolve(self, caller: str, ref: str, *, write: bool) -> tuple[str, str, Store]:
+    def _resolve(self, caller: str, ref: str, *, write: bool, touch: bool = True) -> tuple[str, str, Store]:
         """Find a collection for a caller. Another app's collection is `owner:name` and exists for
         the caller only if shared (FR-010); otherwise the reason is always 'unknown collection'."""
         if not isinstance(ref, str):
@@ -228,7 +237,10 @@ class Engine:
         if owner == caller:
             if row is None:
                 raise UnknownCollection(f"no collection {name!r}")
-            self._touch_owner(owner)
+            if touch:
+                self._touch_owner(owner)
+            elif row[1]:
+                raise UnknownCollection("no such collection")  # kept after its app left: unreadable
             return owner, name, self._store(owner, name)
         shared = self.reg.execute("SELECT 1 FROM shares WHERE app=? AND name=? AND reader=?", (owner, name, caller)).fetchone()
         if row is None or not shared or row[1]:
@@ -244,8 +256,9 @@ class Engine:
 
     def _usage(self, app: str) -> tuple[int, int]:
         docs = bytes_ = 0
-        for (name,) in self.reg.execute("SELECT name FROM collections WHERE app=?", (app,)).fetchall():
-            st = self._store(app, name)
+        for a, name, st in self._each():
+            if a != app:
+                continue
             q = self._queues[(app, name)]
             docs += st.count_docs() + len([i for i in q if st.doc(i) is None])
             bytes_ += st.logical_bytes()
@@ -290,7 +303,23 @@ class Engine:
         target = Path(os.path.realpath(base / rel))
         if target != base and base not in target.parents:
             raise InvalidArgument("the location is outside the app's data folder")
-        return target / f"search-{name}"
+        final = target / f"search-{name}"
+        if final.is_symlink() or Path(os.path.realpath(final)) != final:
+            raise InvalidArgument("the location is outside the app's data folder")
+        return final
+
+    def _check_location(self, app: str, path: Path) -> None:
+        """A collection outside the service's own folder must still be inside its owner's data folder,
+        with no link on the way: checked each time it is opened, not only when it was made."""
+        if self.root in path.parents:
+            return
+        base = self.data_folder(app)
+        ok = False
+        if base is not None:
+            base = Path(os.path.realpath(base))
+            ok = (base in path.parents and Path(os.path.realpath(path)) == path and not path.is_symlink())
+        if not ok:
+            raise InvalidArgument("the collection's location is not inside its owner's data folder")
 
     def remove_collection(self, app: str, name: str) -> None:
         with self.lock:
@@ -309,12 +338,17 @@ class Engine:
         self._ver.pop(key, None)
         for k in [k for k in self._cache if k[:2] == key]:
             del self._cache[k]
-        shutil.rmtree(row[0], ignore_errors=True)
-        parent = Path(row[0]).parent
         try:
-            parent.rmdir()  # the app's folder under the service's root when it is now empty
-        except OSError:
-            pass
+            self._check_location(app, Path(row[0]))
+        except SearchError:
+            pass  # a location that is no longer the owner's own is not touched; only the entry goes
+        else:
+            shutil.rmtree(row[0], ignore_errors=True)
+            if self.root in Path(row[0]).parents:
+                try:
+                    Path(row[0]).parent.rmdir()  # the app's folder under the root when it is now empty
+                except OSError:
+                    pass
         self.reg.execute("DELETE FROM collections WHERE app=? AND name=?", (app, name))
         self.reg.execute("DELETE FROM shares WHERE app=? AND name=?", (app, name))
         self._notified = {n for n in self._notified if n[:2] != key}
@@ -505,7 +539,7 @@ class Engine:
                     p.schedule = ""
 
     # ------------------------------------------------------------------ queries
-    def query(self, app: str, ref: str, text: str, limit: int = 0, flt: dict | None = None):
+    def query(self, app: str, ref: str, text: str, limit: int = 0, flt: dict | None = None, *, touch: bool = True):
         """-> (results [(id, score, metadata)], index state). Reads the query now, never queued."""
         if not isinstance(text, str) or not text.strip():
             raise InvalidArgument("the query text is empty")
@@ -517,7 +551,7 @@ class Engine:
         flt = validate_filter(flt or {})
         with self.lock:
             self._check_running()
-            owner, name, st = self._resolve(app, ref, write=False)
+            owner, name, st = self._resolve(app, ref, write=False, touch=touch)
             self._last_query = self.mono()
             model_id = st.get("active_model") or self.models.current_id()
             if model_id is None:
@@ -651,8 +685,7 @@ class Engine:
             cur = self.models.current_id()
             if cur is None:
                 return asked
-            for app, name in self.reg.execute("SELECT app, name FROM collections").fetchall():
-                st = self._store(app, name)
+            for app, name, st in self._each():
                 active = st.get("active_model")
                 if active is None or active == cur:
                     continue
@@ -676,8 +709,7 @@ class Engine:
         """Collections with ids submitted but not read before a restart: the text is gone (FR-014)."""
         out = []
         with self.lock:
-            for app, name in self.reg.execute("SELECT app, name FROM collections").fetchall():
-                st = self._store(app, name)
+            for app, name, st in self._each():
                 lost = len(st.pending_ids() - set(self._queues[(app, name)]))
                 if lost:
                     out.append((app, name, lost))
@@ -686,8 +718,7 @@ class Engine:
     def models_in_use(self) -> list[str]:
         with self.lock:
             used: set[str] = set()
-            for app, name in self.reg.execute("SELECT app, name FROM collections").fetchall():
-                st = self._store(app, name)
+            for app, name, st in self._each():
                 used |= st.models_in_use()
                 for k in ("active_model", "reread_model"):
                     if st.get(k):
@@ -699,7 +730,14 @@ class Engine:
         with self.lock:
             out = []
             for app, name, kept in self.reg.execute("SELECT app, name, kept FROM collections ORDER BY app, name").fetchall():
-                st = self._store(app, name)
+                try:
+                    st = self._store(app, name)
+                except SearchError:
+                    out.append({"app": app, "name": name, "documents": 0, "bytes": 0, "kept": bool(kept),
+                                "shared_with": [], "state": {"read": 0, "waiting": 0, "lost": 0, "model": "",
+                                                             "rereading": False, "reread_model": "",
+                                                             "reread_read": 0, "resubmit_requested": False}})
+                    continue
                 s = self._state(app, name, st)
                 out.append({"app": app, "name": name, "documents": s["read"] + s["waiting"],
                             "bytes": st.logical_bytes(), "kept": bool(kept),
@@ -724,7 +762,7 @@ class Engine:
         with self.lock:
             if self._row(app, name) is None:
                 raise UnknownCollection("no such collection")
-        return self.query(app, name, text, limit, flt)
+        return self.query(app, name, text, limit, flt, touch=False)
 
     def set_quota(self, app: str, docs: int, bytes_: int) -> None:
         validate_app(app)
@@ -758,8 +796,8 @@ class Engine:
         """Reclaim the space of removed documents (FR-016). only_dirty: just what was changed, for
         the moment before the service exits (it may not run again for a day)."""
         with self.lock:
-            for app, name in self.reg.execute("SELECT app, name FROM collections").fetchall():
-                self._store(app, name).maintenance()
+            for _, _, st in self._each():
+                st.maintenance()
             if only_dirty:
                 return
             self.reg.execute("VACUUM")

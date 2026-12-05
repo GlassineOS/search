@@ -94,7 +94,7 @@ class Service:
         self._creds: dict[str, Caller] = {}
         self._stop = threading.Event()
         self._wake = threading.Event()
-        self._aux_lock = threading.Lock()
+        self._aux_lock = threading.RLock()
         self._last_activity = time.monotonic()
         self.srv = None
         self.aux = None
@@ -221,6 +221,16 @@ class Service:
         working with the old model."""
         if self.aux is None:
             return
+        from jeepney.bus_messages import message_bus
+        with self._aux_lock:
+            r = self.aux.send_and_get_reply(new_method_call(message_bus, "GetNameOwner", "s", (app,)), timeout=5.0)
+        if r.header.message_type == MessageType.method_return:
+            try:
+                if self.identify(r.body[0]).app != app:
+                    return  # somebody else sits on the app's name: nothing is sent to it
+            except SearchError:
+                return
+        # no owner: the app is not running; the bus starts it if it is activatable
         path = "/" + app.replace(".", "/").replace("-", "_")
         msg = new_method_call(DBusAddress(path, bus_name=app, interface=CLIENT_IFACE),
                               "ResubmitRequested", "ss", (name, reason))

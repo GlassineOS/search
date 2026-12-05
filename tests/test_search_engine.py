@@ -339,8 +339,9 @@ def test_model_upgrade_rereads_in_the_background(tmp_path):
         w.drain()
         st = e.index_state(A, "notes")
         assert st["reread_read"] == 3 and st["rereading"]  # g, t and n have new vectors
-        assert [r[0] for r in e.query(A, "notes", "garden train", 3)[0]] == [r[0] for r in
-                                                                           e.query(A, "notes", "garden train", 3)[0]]
+        # still the old vectors, so the very same ranking as before the upgrade (never a mix)
+        assert [r[0] for r in e.query(A, "notes", "garden train", 3)[0]] == before
+        assert "b" in before
         r = e.finish_reread(A, "notes")
         assert r == {"dropped": 1, "model": "standin-2"}  # "b" was not resubmitted
         st = e.index_state(A, "notes")
@@ -491,6 +492,43 @@ def test_a_collection_can_live_in_the_owners_own_folder(w):
         e.make_collection(B, "nofolder", "x")  # B has no data folder
     e.remove_collection(A, "journal")
     assert not inside.exists()
+
+
+def test_a_location_cannot_be_made_to_point_at_another_apps_collection(w):
+    """An owner-chosen folder is the owner's own: a link in it must not lead to another app's data."""
+    fill(w, app=B, name="private")  # B's collection lives under the service's own folder
+    victim = w.root / "apps" / B / "private"
+    assert (victim / "collection.db").is_file()
+    (w.data / A / "search").mkdir(parents=True)
+    e = w.engine
+    # a link placed before the collection is made
+    (w.data / A / "search" / "search-notes").symlink_to(victim)
+    with pytest.raises(E.InvalidArgument):
+        e.make_collection(A, "notes", "search")
+    assert e.list_collections(A) == []
+    # a link swapped in afterwards (the folder replaced by one that leads out)
+    e.make_collection(A, "journal", "search")
+    e.submit(A, "journal", [doc("mine", "the garden")])
+    w.drain()
+    real = w.data / A / "search" / "search-journal"
+    real.rename(w.data / A / "moved")
+    real.symlink_to(victim)
+    e2 = w.restart()
+    with pytest.raises(E.InvalidArgument):
+        e2.query(A, "journal", "garden")
+    assert e2.query(B, "private", "garden")[0]  # the victim is untouched and still answers its owner
+    e2.admin_delete(A, "journal")
+    assert (victim / "collection.db").is_file()  # deleting the entry did not follow the link
+    assert [r["name"] for r in e2.list_all()] == ["private"]
+    # the same with the folder above the collection swapped for a link
+    e2.make_collection(A, "diary", "search")
+    (w.data / A / "search" / "search-diary").rename(w.data / A / "kept-diary")
+    (w.data / A / "search").rename(w.data / A / "search-old")
+    (w.data / A / "search").symlink_to(w.root / "apps")
+    w.restart()
+    with pytest.raises(E.InvalidArgument):
+        w.engine.query(A, "diary", "x")
+    assert w.engine.list_collections(A) == ["diary"]  # still listed (its owner may delete it)
 
 
 def test_settings_view_lists_sizes_and_deletes(w):

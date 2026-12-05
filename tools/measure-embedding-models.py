@@ -18,7 +18,10 @@ Tasks (MRR@10 unless noted; one right document per question):
     the sentence holding the answer): short entries, overall and cross-language.
   * D. short text, translation matching: the 1190 English questions against the 1190 German
     ones and back: recall@1.
-  Headline "quality" = mean of A (4 numbers), B and C.
+  "quality" = mean of A (4 numbers), B and C, reported for reference. THE DECISION RULE (fixed
+  before the choice): the spec's collections hold both languages, so the model with the best
+  "mixed" score (mean of B and C) wins; within 0.01 the cheaper one (CPU per document, runtime
+  needs) decides. A model that is best only where the corpus is one language (A) does not.
 Cost, on the host CPU only:
   * size on disk of what would ship (transformers: dynamic int8 ONNX; static models:
     per-row int8 table + scales), reported with the tokenizer.
@@ -46,8 +49,11 @@ from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from glassine_search.engine import split_parts  # noqa: E402  the service's own way of reading long text
+
 XQUAD = "https://raw.githubusercontent.com/google-deepmind/xquad/{rev}/xquad.{lang}.json"
-XQUAD_REV = "master"
+XQUAD_REV = "7d30520c717524000f0d9d2f9c10a069acd9d285"  # pinned commit of google-deepmind/xquad
 HF = "https://huggingface.co/{id}/resolve/{rev}/{path}"
 
 # id, pinned revision, licence, kind, recipe. Prefixes and pooling follow each model card
@@ -62,6 +68,13 @@ MODELS = {
         rev="e8f8c211226b894fcb81acc59f3b34ba3efd5f42", license="Apache-2.0", kind="onnx",
         onnx="onnx/model.onnx", tokenizer="tokenizer.json", pooling="mean",
         q_prefix="", d_prefix="", max_length=128),
+    # the same model read the way the service reads it: documents longer than part_chars are cut
+    # into parts, each embedded, the vector is the mean of the parts (spec 001, Edge cases)
+    "paraphrase-multilingual-MiniLM-L12-v2+parts": dict(
+        id="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+        rev="e8f8c211226b894fcb81acc59f3b34ba3efd5f42", license="Apache-2.0", kind="onnx",
+        onnx="onnx/model.onnx", tokenizer="tokenizer.json", pooling="mean",
+        q_prefix="", d_prefix="", max_length=128, part_chars=400),
     "potion-multilingual-128M": dict(
         id="minishlab/potion-multilingual-128M", rev="73908c3438cf03b6a01bcb9611d62b23d0726f08",
         license="MIT", kind="static", weights="model.safetensors", tokenizer="tokenizer.json",
@@ -164,6 +177,19 @@ class OnnxModel:
         self.spec = spec
 
     def embed(self, texts, kind, batch=16):
+        pc = self.spec.get("part_chars")
+        if pc and kind == "document" and any(len(t) > pc for t in texts):
+            parts, owner = [], []
+            for i, t in enumerate(texts):
+                for p in split_parts(t, pc):
+                    parts.append(p)
+                    owner.append(i)
+            v = self._embed(parts, kind, batch)
+            owner = np.array(owner)
+            return normalize(np.stack([v[owner == i].mean(0) for i in range(len(texts))]))
+        return self._embed(texts, kind, batch)
+
+    def _embed(self, texts, kind, batch=16):
         pre = self.spec["q_prefix"] if kind == "query" else self.spec["d_prefix"]
         order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
         out = [None] * len(texts)
@@ -332,6 +358,7 @@ def quality(model, data):
     res["quality"] = round(statistics.mean(a4 + [res["B mixed"]["mrr10"], res["C sentences"]["mrr10"]]), 4)
     res["cross_quality"] = round(statistics.mean([res["A en->de"]["mrr10"], res["A de->en"]["mrr10"],
                                                   res["B mixed cross"]["mrr10"], res["C sentences cross"]["mrr10"]]), 4)
+    res["mixed"] = round((res["B mixed"]["mrr10"] + res["C sentences"]["mrr10"]) / 2, 4)
     res["short_r1"] = round((res["D en->de r1"] + res["D de->en r1"]) / 2, 4)
     return res
 
@@ -386,14 +413,14 @@ def main():
         del model
     if a.json:
         a.json.write_text(json.dumps(results, indent=1))
-    hdr = ("model", "MB", "dims", "quality", "cross", "en>en", "de>de", "en>de", "de>en", "B mixed",
+    hdr = ("model", "MB", "dims", "mixed(B,C)", "quality(ref)", "cross", "en>en", "de>de", "en>de", "de>en", "B mixed",
            "C sent", "D r1", "para ms", "q ms", "q@10k ms")
     print("| " + " | ".join(hdr) + " |")
     print("|" + "---|" * len(hdr))
     for name, r in results.items():
         q, t = r["quality"], r["timing"]
         print("| " + " | ".join(str(x) for x in (
-            name, r["shipped_mb"], r["dims"], q["quality"], q["cross_quality"],
+            name, r["shipped_mb"], r["dims"], q["mixed"], q["quality"], q["cross_quality"],
             q["A en->en"]["mrr10"], q["A de->de"]["mrr10"], q["A en->de"]["mrr10"], q["A de->en"]["mrr10"],
             q["B mixed"]["mrr10"], q["C sentences"]["mrr10"], q["short_r1"],
             t["paragraph_ms"], t["query_ms"], t["query_10k_ms"])) + " |")

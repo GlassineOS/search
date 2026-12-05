@@ -93,36 +93,47 @@ says which models are still needed; removing the others is the packaging's job.
 
 ## The model, chosen by measurement (FR-020)
 
-Public data only (XQuAD, CC BY-SA 4.0: the same 240 paragraphs and 1,190 questions in English
-and German; nothing is committed), host CPU, 2 threads, the shipped (int8) form, MRR@10.
-`tools/measure-embedding-models.py` reproduces it (`make measure-search-models`).
+Public data only (XQuAD, CC BY-SA 4.0, pinned commit: the same 240 paragraphs and 1,190
+questions in English and German; nothing is committed), host CPU (one desktop core pair, 2
+threads), the shipped (int8) form, MRR@10. `tools/measure-embedding-models.py` reproduces it
+(`make measure-search-models`).
 
-| model | size | en→en | de→de | en→de | de→en | mixed | mixed cross | sentences | sent. cross | para ms | query ms |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| **paraphrase-multilingual-MiniLM-L12-v2** (Apache-2.0) | 127 MB | 0.852 | 0.797 | 0.806 | 0.789 | **0.802** | **0.785** | **0.690** | **0.661** | 33 | 5.3 |
-| multilingual-e5-small (MIT) | 135 MB | **0.956** | **0.936** | **0.892** | **0.886** | 0.735 | 0.506 | 0.645 | 0.457 | 32 | 5.1 |
-| static-similarity-mrl-multilingual-v1 (Apache-2.0) | 111 MB | 0.892 | 0.845 | 0.828 | 0.775 | 0.793 | 0.696 | 0.678 | 0.597 | 0.5 | 0.1 |
-| potion-multilingual-128M (MIT) | 149 MB | 0.834 | 0.784 | 0.699 | 0.653 | 0.664 | 0.476 | 0.544 | 0.387 | 0.7 | 0.1 |
+**The rule, fixed before choosing:** the spec's collections hold both languages (Scenario 2:
+the language is a hint, not a filter), so the best score on the *mixed* tasks wins (mean of the
+two columns "mixed" and "sentences"); within 0.01 the cheaper model (CPU per document,
+runtime needs) decides. The first four columns (a corpus of one language) are reported
+because they are what a monolingual collection would see.
 
-The first four columns ask a corpus of one language; "mixed" asks one corpus whose
-documents are half English, half German (a person's journal) with questions in both languages;
-"cross" is the part where the question's language differs from the document's. "sentences"
-is the same at sentence level (short entries). Query time against 10,000 stored vectors adds
-about 2 ms (brute force; 22–30 ms end to end in the service with a metadata filter).
+| model | size | en→en | de→de | en→de | de→en | mixed | mixed cross | sentences | sent. cross | **mixed score** | para ms | query ms |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **paraphrase-multilingual-MiniLM-L12-v2**, read as the service reads it (400-character parts) (Apache-2.0) | 127 MB | 0.859 | 0.824 | 0.839 | 0.807 | 0.827 | 0.811 | 0.688 | 0.659 | **0.758** | 56 | 5.7 |
+| the same, first 128 tokens only | 127 MB | 0.852 | 0.797 | 0.806 | 0.789 | 0.802 | 0.785 | 0.690 | 0.661 | 0.746 | 33 | 5.3 |
+| multilingual-e5-small (MIT) | 135 MB | **0.956** | **0.936** | **0.892** | **0.886** | 0.735 | 0.506 | 0.645 | 0.457 | 0.690 | 32 | 5.1 |
+| static-similarity-mrl-multilingual-v1 (Apache-2.0) | 111 MB | 0.892 | 0.845 | 0.828 | 0.775 | 0.793 | 0.696 | 0.678 | 0.597 | 0.736 | 0.5 | 0.1 |
+| the same, 512 dimensions | 57 MB | 0.883 | 0.840 | 0.820 | 0.766 | 0.788 | 0.686 | 0.675 | 0.594 | 0.731 | 0.4 | 0.1 |
+| potion-multilingual-128M (MIT) | 149 MB | 0.834 | 0.784 | 0.699 | 0.653 | 0.664 | 0.476 | 0.544 | 0.387 | 0.604 | 0.7 | 0.1 |
 
-**Choice: paraphrase-multilingual-MiniLM-L12-v2**, int8 ONNX. FR-008 and Scenario 2 are about
-collections that hold both languages and a hint, not a filter: there the e5 model prefers
-documents in the question's language (0.51 cross against 0.78), and MiniLM is best on every
-mixed measurement; e5 wins only when the corpus is one language. The static models are 60 to
-80 times cheaper per document (battery, SC-005) and need no onnxruntime, but rank across languages in a mixed collection worse (0.70 against 0.78 on paragraphs,
-0.60 against 0.66 on sentences; the 111 MB table also costs memory) and the others lose more. Costs of the choice: it needs `onnxruntime` and `tokenizers`
-(no musl wheel on PyPI for the former; Alpine edge packages `onnxruntime`, `py3-tokenizers` and
-`py3-jeepney`), its window is 128 tokens so longer text is read in parts of about 400
-characters and the vector is the mean of the parts, and about 33 ms per paragraph on a
-desktop core (the device figure is owed). Because the model is a manifest and the service
-re-reads on model change, swapping to another candidate later is the supported path, not a
-rewrite. The pins are in `glassine_search/models.json`; `tools/make-search-model.py`
-builds the model directory from them (never committed; the weights ship as their own package).
+"mixed" asks one corpus whose documents are half English, half German (a person's journal)
+with questions in both languages; "mixed cross" is the part where the question's language
+differs from the document's; "sentences" is the same at sentence level (short entries). Query
+time against 10,000 stored vectors adds about 2 ms (brute force; 22 to 30 ms end to end in the
+service with a metadata filter).
+
+**Choice: paraphrase-multilingual-MiniLM-L12-v2**, int8 ONNX, read in parts. It is best on
+every mixed measurement (by 0.022 on the mixed score, past the 0.01 where cost would decide).
+This is a judgment call: e5 is far better when a collection is mostly one language
+(0.96 against 0.86 on English) and falls to 0.51 cross-language in a mixed one, because it
+prefers documents in the question's language. The static models are about 100 times cheaper per
+document (battery, SC-005) and need no onnxruntime, but rank across languages in a mixed
+collection worse (0.70 against 0.81 on paragraphs, 0.60 against 0.66 on sentences). Costs of
+the choice: it needs `onnxruntime` and `tokenizers` (no musl wheel on PyPI for the former;
+Alpine edge packages `onnxruntime`, `py3-tokenizers` and `py3-jeepney`), its window is 128 tokens
+so longer text is read in parts of about 400 characters and the vector is the mean of the
+parts, and 56 ms per 840-character paragraph on a desktop core pair (the device figure is
+owed). Because the model is a manifest and the service re-reads on model change, switching
+to another candidate later (e5 if the journal turns out monolingual) is the supported path, not
+a rewrite. The pins are in `glassine_search/models.json`; `tools/make-search-model.py` builds the
+model directory from them (never committed; the weights ship as their own package).
 
 The recorded en/de set of the plan's bar (SC-004) is `tests/fixtures/search_pairs.json`:
 24 invented sentence pairs in one collection of 48 documents; with a sentence as the query
@@ -157,8 +168,27 @@ Idle exit after 300 s without calls and nothing waiting (D-Bus starts it again);
 memory limits. Brute-force search over the vectors, no index structure: a 10,000-document
 query is about 25 ms on the host after the first (about 150 ms cold).
 
+## Where the spec pulls two ways, and what was built
+
+These are for the spec's owner to settle; the code does the safer reading and says so.
+
+1. **Waiting text vs. FR-014.** Text of documents not yet read is held in memory only
+   (see "What is kept"): a restart loses it and asks the owner to resubmit, where the edge case
+   promises that "unread documents wait". Persisting it would be a text copy in a file.
+2. **A replaced document's old vector keeps answering until the new text is read** (Scenario 4:
+   queries answer "from what is read so far"); Scenario 5's "the new text replaces the old in
+   answers" holds once the new text is read, not at `Submit`. Dropping the old vector at
+   `Submit` would instead make the document vanish from answers for as long as indexing waits.
+3. **FR-033 (the person's tool sees the person's collections) vs. FR-010/SC-002.** The service
+   cannot tell the person's terminal from an app the resolver failed to place, so a
+   same-user caller with no app id gets Admin list, index state and cross-app `Query` by
+   default. That fails open if the resolver is incomplete; `--no-person` closes it (and the
+   tool). Which caller kind FR-033 means is for the app model of the system to define.
+4. **FR-011 / FR-005 settings** are the Admin interface only; the Settings UI is not here.
+
 ## Not done here
 
-On-device figures (query time, memory, battery of indexing) are owed, as is installing the
+On-device figures (query time, memory, battery of indexing) are owed, as is measuring the
+cost of the worker's 5 s wake-up and the 15 s logind idle query while documents wait, as is installing the
 activation file and unit on an image; the settings UI itself; removal of unused model files
 (the service reports, the packaging removes); the client in the planner.

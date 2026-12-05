@@ -302,6 +302,7 @@ def test_the_owner_is_asked_to_resubmit_after_a_model_upgrade(env):
     r = owner.send_and_get_reply(new_method_call(DBusAddress("/org/freedesktop/DBus", bus_name="org.freedesktop.DBus",
                                                              interface="org.freedesktop.DBus"), "RequestName", "su", (A, 0)))
     assert r.body[0] == 1
+    env.resolver.apps[owner.unique_name] = A  # the system knows this process is the app
     a.api("MakeCollection", "ss", ("notes", ""))
     a.api("Submit", "sa(sssa{sv})a{sv}", ("notes", [D("g1", "the garden"), D("t1", "a train")], {}))
     wait_read(a, "notes", 2)
@@ -320,6 +321,26 @@ def test_the_owner_is_asked_to_resubmit_after_a_model_upgrade(env):
     assert a.api("FinishReread", "s", ("notes",))[0]["model"] == ("s", "standin-2")
     assert a.api("IndexState", "s", ("notes",))[0]["model"] == ("s", "standin-2")
     owner.close()
+
+
+def test_a_process_squatting_on_an_apps_name_is_not_asked(env):
+    a = env.client(A)
+    squatter = open_dbus_connection(bus=env.address)
+    squatter.send_and_get_reply(new_method_call(DBusAddress("/org/freedesktop/DBus", bus_name="org.freedesktop.DBus",
+                                                            interface="org.freedesktop.DBus"), "RequestName", "su", (A, 0)))
+    env.resolver.apps[squatter.unique_name] = B  # the system says it is another app
+    a.api("MakeCollection", "ss", ("notes", ""))
+    a.api("Submit", "sa(sssa{sv})a{sv}", ("notes", [D("g1", "the garden")], {}))
+    wait_read(a, "notes", 1)
+    env.models.register(StandIn("standin-2", flip=True), 2)
+    end = time.time() + 5
+    while time.time() < end and not env.engine._notified:
+        time.sleep(0.05)
+    assert env.engine._notified, "the service should have tried"
+    time.sleep(0.3)
+    with pytest.raises(TimeoutError):
+        squatter.receive(timeout=0.5)
+    squatter.close()
 
 
 def test_a_query_is_not_queued_behind_indexing(env):
