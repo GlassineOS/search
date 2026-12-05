@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Smaller parts of the search service: schedules, identity, power, the models directory."""
 import json
+import sys
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+
 import pytest
 
 from glassine_search import errors
@@ -42,6 +44,55 @@ def test_app_identity_from_what_the_session_records():
     assert app_id_from_cgroup("0::/user.slice/user-1000.slice/session-3.scope") is None  # a shell
     assert app_id_from_cgroup("0::/user.slice/user@1000.service/app.slice/"
                               "app-gnome-my\\x2dapp-1.scope") is None  # no reverse-DNS id
+    assert app_id_from_cgroup("0::/app.slice/app-gnome-org.example.my\\x2dnotes-1.scope") == "org.example.my-notes"
+
+
+def test_app_identity_from_the_glassine_launchers_groups():
+    # the app's group is the last name of the path, in whichever priority group the app is
+    leaf = "app-glassine-org.glassine.Planner-812.scope"
+    for outer in ("", "/glassine-fg", "/glassine-bg", "/glassine-bg/frozen", "/session"):
+        assert app_id_from_cgroup(f"0::{outer}/{leaf}\n") == "org.glassine.Planner", outer
+    assert app_id_from_cgroup("0::/glassine-bg/app-glassine-org.example.my\\x2dnotes-7.scope\n") == "org.example.my-notes"
+    # an app nobody started as one: only the priority group, or no group at all
+    for cg in ("0::/glassine-bg", "0::/glassine-bg/frozen", "0::/glassine-fg", "0::/"):
+        assert app_id_from_cgroup(cg + "\n") is None, cg
+    # a desktop entry without a reverse-DNS name has a group, but no id a service takes
+    assert app_id_from_cgroup("0::/glassine-fg/app-glassine-glassine\\x2dhome-300.scope\n") is None
+    assert app_id_from_cgroup("0::/app-glassine-foot-41.scope\n") is None
+    # only the last name counts: a process started inside an app's group by something else
+    assert app_id_from_cgroup("0::/app-glassine-org.example.Outer-5.scope/inner\n") is None
+
+
+def test_the_command_line_tool_starts_itself_as_its_own_app(tmp_path, monkeypatch):
+    from glassine_search import cli
+    proc = tmp_path / "proc"
+    (proc / "self").mkdir(parents=True)
+    ran = []
+    monkeypatch.setattr(cli.os, "execv", lambda path, argv: ran.append((path, argv)))
+    monkeypatch.delenv(cli.APP_RUN_TRIED, raising=False)
+    # started in a terminal's group: again through the launch helper, under its own id
+    (proc / "self" / "cgroup").write_text("0::/glassine-fg/app-glassine-foot-12.scope\n")
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/" + name)
+    cli.start_as_app(["--json", "list"], proc)
+    assert ran == [("/usr/bin/glassine-app-run", ["/usr/bin/glassine-app-run", "org.glassine.SearchCli",
+                                                  sys.executable, "-m", "glassine_search.cli", "--json", "list"])]
+    # the second start says so: never a third, whatever group it ended up in
+    assert cli.os.environ[cli.APP_RUN_TRIED] == "1"
+    cli.start_as_app(["list"], proc)
+    assert len(ran) == 1
+    # already its own app: runs in place
+    monkeypatch.delenv(cli.APP_RUN_TRIED)
+    (proc / "self" / "cgroup").write_text("0::/glassine-fg/app-glassine-org.glassine.SearchCli-13.scope\n")
+    cli.start_as_app(["list"], proc)
+    # another app's group is not its own
+    (proc / "self" / "cgroup").write_text("0::/app-glassine-org.glassine.Planner-14.scope\n")
+    cli.start_as_app(["list"], proc)
+    assert len(ran) == 2 and ran[1][1][1] == "org.glassine.SearchCli"
+    # a system without the launch helper: runs in place, as whatever the system says it is
+    monkeypatch.delenv(cli.APP_RUN_TRIED)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    cli.start_as_app(["list"], proc)
+    assert len(ran) == 2 and cli.APP_RUN_TRIED not in cli.os.environ
 
 
 def test_proc_resolver(tmp_path):
