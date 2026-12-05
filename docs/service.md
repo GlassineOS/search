@@ -19,7 +19,7 @@ the service implements). What the *service* calls on an app is in
 | `MakeCollection(name, location)`, `RemoveCollection(name)`, `ListCollections()` | the caller's own collections; making an existing one changes nothing |
 | `Submit(collection, [(id, text, language, metadata)], options)` | whole batch or nothing; returns when accepted, not read; same id replaces (the old vector, metadata and fingerprint stop answering at once; the document waits until the new text is read); unchanged text is not read again |
 | `RemoveDocuments(collection, ids)` | gone from answers at once, from storage at the next maintenance |
-| `Query(collection, text, limit, filter)` | `[(id, score, metadata)]` best first, plus the index state; read now, never queued behind indexing |
+| `Query(collection, text, limit, filter)` | `[(id, score, metadata)]` best first (scores equal to 6 decimals order by document id), plus the index state; read now, never queued behind indexing |
 | `IndexState(collection)` | read, waiting, lost, model, re-read progress |
 | `Share` / `Unshare` / `Shares` / `ListShared` | read-only sharing with a named app; a shared collection is `owner-app-id:name` |
 | `SetSchedule`, option `schedule` | `idle-or-charging` (default), `idle`, `charging`, `at:HH:MM`, `now` (urgent) |

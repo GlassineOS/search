@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The search service's core at host level (spec 001, Acceptance): stand-in model, fake clock."""
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -373,6 +374,34 @@ def test_model_upgrade_rereads_in_the_background(tmp_path):
         e.stop()
 
 
+def test_tied_scores_order_by_document_id_and_float_noise_does_not_reorder(tmp_path):
+    from glassine_search.model import Embedder
+
+    class Flat(Embedder):
+        id, dims = "flat", 4
+
+        def embed(self, texts, kind):
+            return np.tile(np.array([1, 0, 0, 0], np.float32), (len(texts), 1))
+
+    ms = ModelStore(tmp_path / "none")
+    ms.register(Flat(), 1)
+    w = World(tmp_path, models=ms)
+    try:
+        w.engine.make_collection(A, "t")
+        st = w.engine._store(A, "t")
+        for i in range(5):
+            st.put(f"d{i}", "en", {}, "f" * 32, {"flat": np.array([1, 0, 0, 0], np.float32)})
+        st.set("active_model", "flat")
+        ids, mat, metas, langs = st.matrix("flat")
+        # what another CPU or BLAS gives: sums that differ in the last bits (stored vectors are float16)
+        mat[:, 0] *= np.array([1 + 2e-7, 1, 1 - 2e-7, 1, 1 + 1e-7], np.float32)
+        w.engine._matrix = lambda owner, name, store, model_id: (ids, mat, metas, langs)
+        assert [r[0] for r in w.engine.query(A, "t", "x", 5)[0]] == ["d0", "d1", "d2", "d3", "d4"]
+        assert [r[0] for r in w.engine.query(A, "t", "x", 3)[0]] == ["d0", "d1", "d2"]  # the cut keeps the order
+    finally:
+        w.engine.stop()
+
+
 def test_an_owner_who_never_answers_keeps_the_old_model(tmp_path):
     ms = ModelStore(tmp_path / "none")
     ms.register(StandIn("standin-1"), 1)
@@ -584,6 +613,8 @@ def test_stopping_refuses_with_a_reason(w):
 
 
 # ---------------------------------------------------------------- 10,000 documents (FR-007, FR-041, FR-042)
+@pytest.mark.skipif(not os.environ.get("GLASSINE_SEARCH_PERF"),
+                    reason="timing test: GLASSINE_SEARCH_PERF=1 (make check-perf)")
 def test_a_collection_of_ten_thousand_documents_answers_fast_and_is_small(tmp_path):
     import time
 
