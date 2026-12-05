@@ -525,3 +525,38 @@ def test_stopping_refuses_with_a_reason(w):
     with pytest.raises(E.ServiceStopped):
         w.engine.query(A, "x", "y")
     w.engine._stopping = False
+
+
+# ---------------------------------------------------------------- 10,000 documents (FR-007, FR-041, FR-042)
+def test_a_collection_of_ten_thousand_documents_answers_fast_and_is_small(tmp_path):
+    import time
+
+    from glassine_search.model import Embedder
+
+    class Wide(Embedder):
+        id, dims = "wide", 384
+
+        def embed(self, texts, kind):
+            return np.tile(np.ones(384, np.float32) / np.sqrt(384), (len(texts), 1))
+
+    ms = ModelStore(tmp_path / "none")
+    ms.register(Wide(), 1)
+    w = World(tmp_path, models=ms)
+    try:
+        w.engine.make_collection(A, "big")
+        st = w.engine._store(A, "big")
+        rng = np.random.default_rng(0)
+        for i in range(10_000):
+            v = rng.normal(size=384).astype(np.float32)
+            st.put(f"id-{i}", "en", {"n": i}, "f" * 32, {"wide": v / np.linalg.norm(v)})
+        st.set("active_model", "wide")
+        t = time.time()
+        res, state = w.engine.query(A, "big", "anything", 10, {"n": {"gte": 100}})
+        assert time.time() - t < 3.0 and len(res) == 10 and state["read"] == 10_000  # no index structure built
+        t = time.time()
+        w.engine.query(A, "big", "anything again", 10)
+        assert time.time() - t < 0.5
+        size = (st.dir / "collection.db").stat().st_size
+        assert size < 1500 * 10_000  # about a kilobyte per document at 384 dimensions
+    finally:
+        w.engine.stop()

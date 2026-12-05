@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# User unit started by D-Bus activation (data/org.glassine.Search1.service) in the person's
+# session; it exits after a few idle minutes (FR-030, FR-040). Indexing yields to the person.
+[Unit]
+Description=GlassineOS semantic search service
+
+[Service]
+Type=dbus
+BusName=org.glassine.Search1
+ExecStart=/usr/bin/glassine-search-service
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=20
+MemoryHigh=300M
+MemoryMax=500M
+# Collections and their vectors live in the person's data area only
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=%h
