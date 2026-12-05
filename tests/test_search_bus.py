@@ -257,42 +257,37 @@ def test_the_system_decides_who_calls_and_collections_stay_private(env):
     assert ei.value.name == ERR + "UnknownCaller"
 
 
-def test_settings_and_the_person_have_their_own_rights(env):
-    a, settings, person = env.client(A), env.client(SETTINGS), env.client(None)
+def test_only_the_settings_app_administers_and_nobody_queries_across_apps(env):
+    a, settings, b, stranger = env.client(A), env.client(SETTINGS), env.client(B), env.client(None)
     a.api("MakeCollection", "ss", ("notes", ""))
     a.api("Submit", "sa(sssa{sv})a{sv}", ("notes", [D("g1", "the garden", day="2026-01-01")], {}))
     wait_read(a, "notes", 1)
-    (rows,) = person.admin("ListCollections")
-    assert [(r[0], r[1], r[2]) for r in rows] == [(A, "notes", 1)] and rows[0][3] > 0 and rows[0][5] == []
-    assert person.admin("IndexState", "ss", (A, "notes"))[0]["read"] == ("x", 1)
-    results, st = person.admin("Query", "sssua{sv}", (A, "notes", "garden", 5, {}))
-    assert [r[0] for r in results] == ["g1"]
-    # an app may not use the admin reading, the settings app may list but not read content
-    b = env.client(B)
-    for member, sig, body in (("ListCollections", "", ()), ("IndexState", "ss", (A, "notes")),
-                              ("GetQuota", "s", (A,)), ("ModelsInUse", "", ())):
-        with pytest.raises(BusError) as ei:
-            b.admin(member, sig, body)
-        assert ei.value.name == ERR + "NotAllowed"
-    assert settings.admin("ListCollections")[0][0][1] == "notes"
+    a.api("Share", "ss", ("notes", B))
+    rows = settings.admin("ListCollections")[0]
+    assert [(r[0], r[1], r[2], r[5]) for r in rows] == [(A, "notes", 1, [B])] and rows[0][3] > 0
+    # no query in the admin interface, for anyone
     with pytest.raises(BusError) as ei:
         settings.admin("Query", "sssua{sv}", (A, "notes", "garden", 5, {}))
-    assert ei.value.name == ERR + "NotAllowed"
-    # writes: the settings app only
-    for c in (person, a, b):
-        for member, sig, body in (("DeleteCollection", "ss", (A, "notes")), ("SetQuota", "sxx", (A, 5, 0)),
+    assert ei.value.name == "org.freedesktop.DBus.Error.UnknownMethod"
+    for c in (a, b, stranger):
+        for member, sig, body in (("ListCollections", "", ()), ("GetQuota", "s", (A,)), ("ModelsInUse", "", ()),
+                                  ("DeleteCollection", "ss", (A, "notes")), ("SetQuota", "sxx", (A, 5, 0)),
                                   ("AppRemoved", "sb", (A, False))):
             with pytest.raises(BusError) as ei:
                 c.admin(member, sig, body)
             assert ei.value.name == ERR + "NotAllowed"
+    # settings does not become an app either
+    with pytest.raises(BusError) as ei:
+        settings.api("Query", "ssua{sv}", (f"{A}:notes", "garden", 5, {}))
+    assert ei.value.name == ERR + "UnknownCollection"
     settings.admin("SetQuota", "sxx", (A, 2, 0))
     q = settings.admin("GetQuota", "s", (A,))[0]
     assert q["documents"] == ("x", 2) and q["documents_used"] == ("x", 1)
     assert settings.admin("ModelsInUse")[0] == ["standin-1"]
     assert settings.admin("AppRemoved", "sb", (A, True))[0] == 1
-    assert person.admin("ListCollections")[0][0][4] is True  # kept, unreadable
+    assert settings.admin("ListCollections")[0][0][4] is True  # kept, unreadable
     settings.admin("DeleteCollection", "ss", (A, "notes"))
-    assert person.admin("ListCollections")[0] == []
+    assert settings.admin("ListCollections")[0] == []
 
 
 # ---------------------------------------------------------------- the service asks owners (FR-022)
@@ -365,30 +360,49 @@ def test_a_query_is_not_queued_behind_indexing(env):
 
 
 # ---------------------------------------------------------------- the command-line tool (FR-033)
-def test_the_command_line_tool_reads_the_persons_collections(env, monkeypatch, capsys):
-    a = env.client(A)
-    a.api("MakeCollection", "ss", ("notes", ""))
-    a.api("Submit", "sa(sssa{sv})a{sv}", ("notes", [D("g1", "the garden", day="2026-01-05"), D("t1", "a train", day="2026-03-05")], {}))
-    wait_read(a, "notes", 2)
+def test_the_command_line_tool_has_an_app_identity_and_sees_only_its_own(env, monkeypatch, capsys):
+    a, b = env.client(A), env.client(B)
+    for c, doc_id in ((a, "g1"), (b, "b1")):
+        c.api("MakeCollection", "ss", ("notes", ""))
+        c.api("Submit", "sa(sssa{sv})a{sv}", ("notes", [D(doc_id, "the garden", day="2026-01-05")], {}))
+        wait_read(c, "notes", 1)
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", env.address)
+    # the tool's own connection is identified like any app's: here as the app A
+    real_open = cli.open_dbus_connection
+    who = {"app": A}
+
+    def opened(bus):
+        conn = real_open(bus=bus)
+        env.resolver.apps.pop(conn.unique_name, None)
+        if who["app"]:
+            env.resolver.apps[conn.unique_name] = who["app"]
+        return conn
+    monkeypatch.setattr(cli, "open_dbus_connection", lambda bus: opened(bus))
     assert cli.main(["--json", "list"]) == 0
-    rows = json.loads(capsys.readouterr().out)
-    assert [(r["app"], r["name"], r["documents"]) for r in rows] == [(A, "notes", 2)]
-    assert cli.main(["--json", "query", f"{A}:notes", "Garten", "-n", "1"]) == 0
+    assert [r["collection"] for r in json.loads(capsys.readouterr().out)] == ["notes"]  # not B's
+    assert cli.main(["--json", "query", "notes", "Garten", "-n", "1"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert [r["id"] for r in out["results"]] == ["g1"] and out["state"]["read"] == 2
-    assert cli.main(["--json", "query", f"{A}:notes", "garden train", "-w", "day>=2026-02-01"]) == 0
-    assert [r["id"] for r in json.loads(capsys.readouterr().out)["results"]] == ["t1"]
-    assert cli.main(["--json", "state", f"{A}:notes"]) == 0
+    assert [r["id"] for r in out["results"]] == ["g1"] and out["state"]["read"] == 1
+    assert cli.main(["--json", "query", "notes", "garden", "-w", "day>=2026-02-01"]) == 0
+    assert json.loads(capsys.readouterr().out)["results"] == []
+    assert cli.main(["--json", "state", "notes"]) == 0
     assert json.loads(capsys.readouterr().out)["waiting"] == 0
-    assert cli.main(["list"]) == 0 and f"{A}:notes" in capsys.readouterr().out
-    with pytest.raises(SystemExit) as ei:
-        cli.main(["state", f"{A}:missing"])
-    assert "UnknownCollection" in str(ei.value)
-    env.svc.person_access = False  # an image may refuse the tool
-    with pytest.raises(SystemExit) as ei:
-        cli.main(["list"])
-    assert "NotAllowed" in str(ei.value)
+    # another app's collection is not there for it: not listed, not queried, not counted
+    for argv in (["query", f"{B}:notes", "garden"], ["state", f"{B}:notes"]):
+        with pytest.raises(SystemExit) as ei:
+            cli.main(argv)
+        assert "UnknownCollection" in str(ei.value)
+    b.api("Share", "ss", ("notes", A))  # shared with it: listed and readable
+    assert cli.main(["--json", "list"]) == 0
+    assert [r["collection"] for r in json.loads(capsys.readouterr().out)] == ["notes", f"{B}:notes"]
+    assert cli.main(["--json", "query", f"{B}:notes", "garden"]) == 0
+    assert [r["id"] for r in json.loads(capsys.readouterr().out)["results"]] == ["b1"]
+    # a process the system cannot place gets a plain refusal, whoever it is
+    who["app"] = None
+    for argv in (["list"], ["query", "notes", "garden"], ["state", f"{A}:notes"]):
+        with pytest.raises(SystemExit) as ei:
+            cli.main(argv)
+        assert "UnknownCaller" in str(ei.value)
 
 
 def test_no_service_is_a_plain_unavailable(bus_address, monkeypatch, capsys):

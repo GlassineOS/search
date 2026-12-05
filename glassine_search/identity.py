@@ -5,7 +5,8 @@ The bus daemon tells the service the process id and user id behind a connection.
 turns that into an app id. The default recognises what a Linux session records about an app:
 a Flatpak sandbox (``/proc/<pid>/root/.flatpak-info``) and the systemd scope or service an
 app was started in (``app-<launcher>-<App.Id>-<n>.scope``, the freedesktop convention). A
-process outside both is "the person": a shell of the same user (the command-line tool).
+process outside both has no app id and is refused (UnknownCaller): nobody else may list, count
+or query a collection.
 Images with their own app model replace the resolver.
 """
 from __future__ import annotations
@@ -41,7 +42,7 @@ def app_id_from_flatpak_info(proc: Path, pid: int) -> str | None:
 
 
 class Resolver:
-    """Maps a bus connection's credentials to an app id, or None for the person's own process."""
+    """Maps a bus connection's credentials to an app id, or None when it cannot place the caller."""
 
     def resolve(self, sender: str, uid: int, pid: int) -> str | None:  # pragma: no cover
         raise NotImplementedError

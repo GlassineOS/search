@@ -154,6 +154,24 @@ def test_replace_answers_with_the_new_text_only(w):
     assert w.engine.index_state(A, "notes")["read"] == 2
 
 
+def test_a_replaced_document_stops_answering_at_once(w):
+    fill(w, docs=[doc("x", "garden garden", day="2026-01-01"), doc("y", "bread")])
+    e = w.engine
+    st = e._store(A, "notes")
+    old_fp = st.fingerprint("garden garden", "en")
+    e.submit(A, "notes", [doc("x", "train and river", day="2026-02-02")])
+    # not read yet: the old text's vector, metadata and fingerprint no longer answer or exist
+    assert [r[0] for r in e.query(A, "notes", "garden", 10)[0]] == ["y"]
+    state = e.index_state(A, "notes")
+    assert state["read"] == 1 and state["waiting"] == 1
+    assert st.doc("x") is None and st.vec_fp("standin-1", "x") is None
+    assert old_fp.encode() not in all_bytes(w.root) and b"2026-01-01" not in all_bytes(w.root)
+    w.drain()
+    assert e.query(A, "notes", "train river", 1)[0][0][:1] == ("x",)
+    assert e.query(A, "notes", "train river", 1)[0][0][2] == {"day": "2026-02-02"}
+    assert e.index_state(A, "notes")["read"] == 2
+
+
 def test_unchanged_text_is_not_read_again_but_metadata_updates(w):
     fill(w, docs=[doc("x", "the garden", day="2026-01-01")])
     emb = w.models.get("standin-1")
@@ -303,7 +321,7 @@ def test_nothing_is_lost_when_the_device_is_switched_off(w):
     w.engine.submit(A, "notes", [doc("g1", "a window")])  # replaces a read one, not read yet
     w.restart()
     st = w.engine.index_state(A, "notes")
-    assert st["read"] == 4 and st["waiting"] == 0 and st["lost"] == 2  # read ones stay read
+    assert st["read"] == 3 and st["waiting"] == 0 and st["lost"] == 2  # read ones stay read
     assert w.engine.lost_pending() == [(A, "notes", 2)]
     assert w.engine.query(A, "notes", "garden", 3)[0]  # read documents still answer
     assert b"bicycle" not in all_bytes(w.root)

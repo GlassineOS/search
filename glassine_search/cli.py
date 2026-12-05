@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""glassine-search: the person's command-line tool for their own collections (FR-033).
+"""glassine-search: the command-line tool for the caller's own collections (FR-033).
 
-Run as the person; talks to the service over the session bus like any app and sees only
-what the person's session owns. Read only: list, query, state.
+It talks to the service over the session bus by the same rules as an app: the system
+identifies it, and it sees only the collections its identity owns or that were shared with
+it. A process the system cannot place as an app is refused. Read only: list, query, state.
 """
 from __future__ import annotations
 
@@ -13,10 +14,10 @@ import sys
 from jeepney import DBusAddress, MessageType, new_method_call
 from jeepney.io.blocking import open_dbus_connection
 
-from . import ADMIN_IFACE, BUS_NAME, OBJECT_PATH
+from . import BUS_NAME, IFACE, OBJECT_PATH
 from .errors import ERROR_PREFIX
 
-ADDR = DBusAddress(OBJECT_PATH, bus_name=BUS_NAME, interface=ADMIN_IFACE)
+ADDR = DBusAddress(OBJECT_PATH, bus_name=BUS_NAME, interface=IFACE)
 
 
 class Unavailable(Exception):
@@ -72,26 +73,18 @@ def call(conn, member, sig="", body=()):
     return reply.body
 
 
-def split_ref(ref: str) -> tuple[str, str]:
-    if ":" not in ref:
-        raise SystemExit("name a collection as APP:NAME (see `glassine-search list`)")
-    a, n = ref.split(":", 1)
-    return a, n
-
-
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="glassine-search", description=__doc__)
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("list", help="the person's collections: app, name, documents, size")
+    sub.add_parser("list", help="your collections and those shared with you")
     q = sub.add_parser("query", help="ask a collection by meaning")
-    q.add_argument("collection", help="APP:NAME")
+    q.add_argument("collection", help="NAME, or OWNER-APP-ID:NAME for one shared with you")
     q.add_argument("text")
     q.add_argument("-n", "--limit", type=int, default=10)
     q.add_argument("-w", "--where", action="append", help="FIELD=VALUE, FIELD>=VALUE, ... (repeatable)")
     s = sub.add_parser("state", help="how much of a collection is read")
-    s.add_argument("collection", help="APP:NAME")
-    sub.add_parser("model", help="models the collections need")
+    s.add_argument("collection", help="NAME, or OWNER-APP-ID:NAME for one shared with you")
     a = ap.parse_args(argv)
     try:
         conn = open_dbus_connection(bus="SESSION")
@@ -100,20 +93,21 @@ def main(argv=None) -> int:
         return 3
     try:
         if a.cmd == "list":
-            (rows,) = call(conn, "ListCollections")
-            out = [dict(app=r[0], name=r[1], documents=r[2], bytes=r[3], kept=r[4], shared_with=r[5],
-                        state=plain(("a{sv}", r[6]))) for r in rows]
+            (own,) = call(conn, "ListCollections")
+            (shared,) = call(conn, "ListShared")
+            out = []
+            for ref in own + shared:
+                (st,) = call(conn, "IndexState", "s", (ref,))
+                out.append(dict(collection=ref, own=ref in own, state=plain(("a{sv}", st))))
             if a.json:
                 print(json.dumps(out, indent=1))
             else:
                 for r in out:
                     st = r["state"]
-                    print(f"{r['app']}:{r['name']}  {r['documents']} documents ({st['read']} read, {st['waiting']} waiting)  "
-                          f"{r['bytes'] / 1e6:.1f} MB" + ("  [kept, unreadable]" if r["kept"] else "")
-                          + (f"  shared with {', '.join(r['shared_with'])}" if r["shared_with"] else ""))
+                    print(f"{r['collection']}  {st['read']} read, {st['waiting']} waiting"
+                          + ("" if r["own"] else "  [shared with you]"))
         elif a.cmd == "state":
-            app, name = split_ref(a.collection)
-            (st,) = call(conn, "IndexState", "ss", (app, name))
+            (st,) = call(conn, "IndexState", "s", (a.collection,))
             st = plain(("a{sv}", st))
             if a.json:
                 print(json.dumps(st, indent=1))
@@ -121,8 +115,7 @@ def main(argv=None) -> int:
                 for k, v in st.items():
                     print(f"{k}: {v}")
         elif a.cmd == "query":
-            app, name = split_ref(a.collection)
-            res, st = call(conn, "Query", "sssua{sv}", (app, name, a.text, a.limit, parse_filters(a.where)))
+            res, st = call(conn, "Query", "ssua{sv}", (a.collection, a.text, a.limit, parse_filters(a.where)))
             st = plain(("a{sv}", st))
             rows = [dict(id=r[0], score=round(r[1], 4), metadata=plain(("a{sv}", r[2]))) for r in res]
             if a.json:
@@ -131,9 +124,6 @@ def main(argv=None) -> int:
                 for r in rows:
                     print(f"{r['score']:.3f}  {r['id']}  {json.dumps(r['metadata'], ensure_ascii=False)}")
                 print(f"# {st['read']} read, {st['waiting']} waiting, model {st['model'] or '-'}", file=sys.stderr)
-        elif a.cmd == "model":
-            (m,) = call(conn, "ModelsInUse")
-            print("\n".join(m))
     except Unavailable as e:
         print(f"unavailable: {e}", file=sys.stderr)
         return 3

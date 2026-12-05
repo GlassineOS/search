@@ -80,13 +80,12 @@ class Caller:
 
 class Service:
     def __init__(self, engine: Engine, *, bus: str | None = None, resolver: Resolver | None = None,
-                 admin_apps=DEFAULT_ADMIN_APPS, person_access: bool = True, idle_exit_s: float = 300.0,
+                 admin_apps=DEFAULT_ADMIN_APPS, idle_exit_s: float = 300.0,
                  poll_s: float = 5.0, recheck_models_s: float = 300.0, uid: int | None = None):
         self.engine = engine
         self.bus = bus or "SESSION"
         self.resolver = resolver or ProcResolver()
         self.admin_apps = set(admin_apps)
-        self.person_access = person_access
         self.idle_exit_s = idle_exit_s
         self.poll_s = poll_s
         self.recheck_models_s = recheck_models_s
@@ -126,10 +125,8 @@ class Service:
         }
         admin = {
             "ListCollections": ("", "a(ssxxbasa{sv})", self._admin_list),
-            "IndexState": ("ss", "a{sv}", lambda c, a, n: (wrap_dict(self._read(c) or e.admin_state(a, n)),)),
-            "Query": ("sssua{sv}", "a(sda{sv})a{sv}", self._admin_query),
             "GetQuota": ("s", "a{sv}", self._admin_get_quota),
-            "ModelsInUse": ("", "as", lambda c: (self._read(c) or e.models_in_use(),)),
+            "ModelsInUse": ("", "as", lambda c: (self._admin(c), (e.models_in_use(),))[1]),
             "DeleteCollection": ("ss", "", lambda c, a, n: (self._admin(c), e.admin_delete(a, n))[1]),
             "SetQuota": ("sxx", "", lambda c, a, d, b: (self._admin(c), e.set_quota(a, d, b))[1]),
             "AppRemoved": ("sb", "x", lambda c, a, k: (self._admin(c), (e.app_removed(a, k),))[1]),
@@ -145,17 +142,7 @@ class Service:
 
     def _admin(self, c: Caller) -> None:
         if c.app not in self.admin_apps:
-            raise NotAllowed("only the system's settings may do that")
-
-    def _read(self, c: Caller):
-        """Read-only admin rights: the settings app, or the person's own process (FR-033)."""
-        if c.app in self.admin_apps or (c.app is None and self.person_access):
-            return None
-        raise NotAllowed("this caller may not look at other apps' collections")
-
-    def _person(self, c: Caller) -> None:
-        if not (c.app is None and self.person_access):
-            raise NotAllowed("only the person's own command-line tool may query across apps")
+            raise NotAllowed("only the system's settings app may do that")
 
     # ---------------------------------------------------------------- handlers needing shapes
     def _submit(self, c, name, docs, options):
@@ -174,17 +161,12 @@ class Service:
         return self._results(res, state)
 
     def _admin_list(self, c):
-        self._read(c)
+        self._admin(c)
         return ([(d["app"], d["name"], d["documents"], d["bytes"], d["kept"], d["shared_with"],
                   wrap_dict(d["state"])) for d in self.engine.list_all()],)
 
-    def _admin_query(self, c, app, name, text, limit, flt):
-        self._person(c)
-        res, state = self.engine.admin_query(app, name, text, limit, unwrap_filter(flt))
-        return self._results(res, state)
-
     def _admin_get_quota(self, c, app):
-        self._read(c)
+        self._admin(c)
         docs, bytes_ = self.engine.quota(app)
         with self.engine.lock:
             ud, ub = self.engine._usage(app)
@@ -367,11 +349,10 @@ def main(argv=None) -> int:
     ap.add_argument("--bus", help="bus address (default: the session bus)")
     ap.add_argument("--idle-exit", type=float, default=300.0, help="seconds without calls before exiting (0: never)")
     ap.add_argument("--admin-app", action="append", help="app id allowed to administer (default org.glassine.Settings)")
-    ap.add_argument("--no-person", action="store_true", help="refuse the command-line tool (callers outside any app)")
     a = ap.parse_args(argv)
     models = ModelStore(a.models)
     engine = Engine(a.root or default_root(), models, power=SystemPower(), data_folder=default_data_folder)
-    svc = Service(engine, bus=a.bus, admin_apps=a.admin_app or DEFAULT_ADMIN_APPS, person_access=not a.no_person,
+    svc = Service(engine, bus=a.bus, admin_apps=a.admin_app or DEFAULT_ADMIN_APPS,
                   idle_exit_s=a.idle_exit or 1e12)
     signal.signal(signal.SIGTERM, lambda *_: svc._stop.set())
     signal.signal(signal.SIGINT, lambda *_: svc._stop.set())

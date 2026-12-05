@@ -17,7 +17,7 @@ the service implements). What the *service* calls on an app is in
 | Call | Does |
 |---|---|
 | `MakeCollection(name, location)`, `RemoveCollection(name)`, `ListCollections()` | the caller's own collections; making an existing one changes nothing |
-| `Submit(collection, [(id, text, language, metadata)], options)` | whole batch or nothing; returns when accepted, not read; same id replaces; unchanged text is not read again |
+| `Submit(collection, [(id, text, language, metadata)], options)` | whole batch or nothing; returns when accepted, not read; same id replaces (the old vector, metadata and fingerprint stop answering at once; the document waits until the new text is read); unchanged text is not read again |
 | `RemoveDocuments(collection, ids)` | gone from answers at once, from storage at the next maintenance |
 | `Query(collection, text, limit, filter)` | `[(id, score, metadata)]` best first, plus the index state; read now, never queued behind indexing |
 | `IndexState(collection)` | read, waiting, lost, model, re-read progress |
@@ -32,13 +32,15 @@ read-only), `OverQuota`, `TextTooLarge`, `InvalidArgument`, `ModelUnavailable`,
 the caller sent. Another app's unshared collection is always `UnknownCollection`, in the same
 words as one that does not exist.
 
-`org.glassine.Search1.Admin` (same object) is for the settings app and the command-line
-tool (FR-011, FR-033): list collections with sizes and sharing, index state, quotas,
-delete, app removal (`AppRemoved(app, keep)`), models in use.
+`org.glassine.Search1.Admin` (same object) is for the system settings app only (FR-011): list
+collections with sizes and sharing, quotas, delete, app removal (`AppRemoved(app, keep)`),
+models in use. It never queries.
 
-Command line (the person's own collections, read only): `glassine-search list`,
-`glassine-search query APP:NAME "text" [-n 5] [-w day>=2026-03-01]`,
-`glassine-search state APP:NAME`, all with `--json`.
+Command line (FR-033, by the same rules as an app, read only): `glassine-search list`,
+`glassine-search query NAME "text" [-n 5] [-w day>=2026-03-01]`, `glassine-search state NAME`,
+all with `--json`. It sees what its own identity owns or has had shared with it
+(`OWNER-APP-ID:NAME`); a process the system cannot place as an app is refused with
+`UnknownCaller`.
 
 ## What is kept
 
@@ -153,13 +155,11 @@ model replaces `glassine_search.identity.Resolver`.
 
 | Caller | Main interface | Admin |
 |---|---|---|
-| an app | its own collections; shared ones read-only | refused (`NotAllowed`) |
+| an app (or the CLI, as whatever app the system says it is) | its own collections; shared ones read-only | `NotAllowed` |
 | the settings app (`org.glassine.Settings`, configurable) | as an app | list, quotas, delete, app removal, models in use; no queries |
-| a process of the same user outside any app (a terminal) | `UnknownCaller` | list, index state, query across apps; read only (`--no-person` turns it off) |
+| a process the resolver cannot place as an app | `UnknownCaller` | `NotAllowed` |
 
-"The person's own process" is the default reading of FR-033 (a shell is not an app and has no
-app id); it is as trusted as the person's files already are. Images that want it stricter
-use `--no-person`.
+Nobody lists, counts or queries a collection they do not own or were not given.
 
 ## Resources (FR-040–FR-042)
 
@@ -170,21 +170,14 @@ query is about 25 ms on the host after the first (about 150 ms cold).
 
 ## Where the spec pulls two ways, and what was built
 
-These are for the spec's owner to settle; the code does the safer reading and says so.
+The code does the safer reading and says so.
 
 1. **Waiting text vs. FR-014.** Text of documents not yet read is held in memory only
-   (see "What is kept"): a restart loses it and asks the owner to resubmit, where the edge case
-   promises that "unread documents wait". Persisting it would be a text copy in a file.
-2. **A replaced document's old vector keeps answering until the new text is read** (Scenario 4:
-   queries answer "from what is read so far"); Scenario 5's "the new text replaces the old in
-   answers" holds once the new text is read, not at `Submit`. Dropping the old vector at
-   `Submit` would instead make the document vanish from answers for as long as indexing waits.
-3. **FR-033 (the person's tool sees the person's collections) vs. FR-010/SC-002.** The service
-   cannot tell the person's terminal from an app the resolver failed to place, so a
-   same-user caller with no app id gets Admin list, index state and cross-app `Query` by
-   default. That fails open if the resolver is incomplete; `--no-person` closes it (and the
-   tool). Which caller kind FR-033 means is for the app model of the system to define.
-4. **FR-011 / FR-005 settings** are the Admin interface only; the Settings UI is not here.
+   (see "What is kept"): a restart loses it, the documents show as `lost`, and the owner is asked to resubmit
+   (`ResubmitRequested(restart)`). That is how "nothing is lost" is met without keeping text.
+2. **FR-033's CLI needs an app identity.** A bare terminal is not an app, so it is refused; the
+   system's app model decides which identity a command-line tool runs as.
+3. **FR-011 / FR-005 settings** are the Admin interface only; the Settings UI is not here.
 
 ## Not done here
 

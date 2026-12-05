@@ -68,7 +68,8 @@
       <arg type="as" name="references" direction="out"/>
     </method>
     <!-- Accepts the whole batch or none of it (at most 500 documents, 4 MB of text). Returns when
-         accepted, not when read (FR-004). A document with an existing id replaces it; one whose
+         accepted, not when read (FR-004). A document with an existing id replaces it: the old one stops
+         answering at once and the new one waits (counted in the index state) until read; one whose
          text is unchanged is not read again (only language and metadata change).
          options: schedule (s, see SCHEDULES), reread (b, a resubmission for the new model).
          Returns accepted (x), skipped (x: unchanged). -->
@@ -135,28 +136,14 @@
     </method>
   </interface>
 
-  <!-- For the settings app and the command-line tool (FR-011, FR-033). Reading (list, state,
-       quota, models) is for the settings app and for the person's own process (a caller outside
-       any app, same user); Query across apps is for the person's own process only; deleting,
-       quotas and app removal are for the settings app only (NotAllowed otherwise). -->
+  <!-- For the system settings app only (FR-011): list collections with sizes and sharing, quotas,
+       delete, app removal, models in use. Every other caller gets NotAllowed. There is no query
+       here: nobody reads another app's collection. The command-line tool uses the main
+       interface with its own identity. -->
   <interface name="org.glassine.Search1.Admin">
     <method name="ListCollections">
       <!-- (app, name, documents, index bytes, kept after app removal, shared with, state) -->
       <arg type="a(ssxxbasa{sv})" name="collections" direction="out"/>
-    </method>
-    <method name="IndexState">
-      <arg type="s" name="app" direction="in"/>
-      <arg type="s" name="name" direction="in"/>
-      <arg type="a{sv}" name="state" direction="out"/>
-    </method>
-    <method name="Query">
-      <arg type="s" name="app" direction="in"/>
-      <arg type="s" name="name" direction="in"/>
-      <arg type="s" name="text" direction="in"/>
-      <arg type="u" name="limit" direction="in"/>
-      <arg type="a{sv}" name="filter" direction="in"/>
-      <arg type="a(sda{sv})" name="results" direction="out"/>
-      <arg type="a{sv}" name="state" direction="out"/>
     </method>
     <!-- documents, index_bytes (the quota), documents_used, index_bytes_used. -->
     <method name="GetQuota">

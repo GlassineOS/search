@@ -222,7 +222,7 @@ class Engine:
     def _touch_owner(self, app: str) -> None:
         self.reg.execute("UPDATE collections SET kept=0 WHERE app=? AND kept=1", (app,))
 
-    def _resolve(self, caller: str, ref: str, *, write: bool, touch: bool = True) -> tuple[str, str, Store]:
+    def _resolve(self, caller: str, ref: str, *, write: bool) -> tuple[str, str, Store]:
         """Find a collection for a caller. Another app's collection is `owner:name` and exists for
         the caller only if shared (FR-010); otherwise the reason is always 'unknown collection'."""
         if not isinstance(ref, str):
@@ -237,10 +237,7 @@ class Engine:
         if owner == caller:
             if row is None:
                 raise UnknownCollection(f"no collection {name!r}")
-            if touch:
-                self._touch_owner(owner)
-            elif row[1]:
-                raise UnknownCollection("no such collection")  # kept after its app left: unreadable
+            self._touch_owner(owner)
             return owner, name, self._store(owner, name)
         shared = self.reg.execute("SELECT 1 FROM shares WHERE app=? AND name=? AND reader=?", (owner, name, caller)).fetchone()
         if row is None or not shared or row[1]:
@@ -471,6 +468,10 @@ class Engine:
                         skipped += 1
                         continue
                     kind = "normal"
+                    if row:
+                        # a replacement: the old text's vector, metadata and fingerprint stop answering now
+                        st.remove([id_])
+                        self._bump(key)
                 queue[id_] = Pending(text, lang, meta, fp, schedule, kind)
                 queue.move_to_end(id_)
                 to_mark.append(id_)
@@ -539,7 +540,7 @@ class Engine:
                     p.schedule = ""
 
     # ------------------------------------------------------------------ queries
-    def query(self, app: str, ref: str, text: str, limit: int = 0, flt: dict | None = None, *, touch: bool = True):
+    def query(self, app: str, ref: str, text: str, limit: int = 0, flt: dict | None = None):
         """-> (results [(id, score, metadata)], index state). Reads the query now, never queued."""
         if not isinstance(text, str) or not text.strip():
             raise InvalidArgument("the query text is empty")
@@ -551,7 +552,7 @@ class Engine:
         flt = validate_filter(flt or {})
         with self.lock:
             self._check_running()
-            owner, name, st = self._resolve(app, ref, write=False, touch=touch)
+            owner, name, st = self._resolve(app, ref, write=False)
             self._last_query = self.mono()
             model_id = st.get("active_model") or self.models.current_id()
             if model_id is None:
@@ -755,14 +756,6 @@ class Engine:
             if self._row(app, name) is None:
                 raise UnknownCollection("no such collection")
             return self._state(app, name, self._store(app, name))
-
-    def admin_query(self, app: str, name: str, text: str, limit: int = 0, flt: dict | None = None):
-        """A query on behalf of the person (the command-line tool), by the same rules as an app
-        with the collection's owner as the caller; read only."""
-        with self.lock:
-            if self._row(app, name) is None:
-                raise UnknownCollection("no such collection")
-        return self.query(app, name, text, limit, flt, touch=False)
 
     def set_quota(self, app: str, docs: int, bytes_: int) -> None:
         validate_app(app)
