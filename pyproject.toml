@@ -14,6 +14,8 @@ requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "onnxruntime>=1.17"]
 
 [project.optional-dependencies]
+# the system search service (glassine_search), see docs/service.md
+service = ["jeepney>=0.8", "tokenizers>=0.15"]
 # the docs build: the MkDocs plugin, both profiles
 # markdown-it-py (MIT) renders other repositories' pages as GitHub reads them
 build = ["mkdocs>=1.6,<2", "onnxruntime==1.31.1", "markdown-it-py>=3,<5",
@@ -22,7 +24,7 @@ build = ["mkdocs>=1.6,<2", "onnxruntime==1.31.1", "markdown-it-py>=3,<5",
 derive = ["onnxruntime==1.31.1", "onnx==1.23.2"]
 # tests; mkdocs-material follows the docs repository's range (the browser test checks
 # the worker swap against it)
-dev = ["pytest", "tokenizers", "model2vec", "mkdocs-material>=9.7,<10", "playwright"]
+dev = ["pytest", "tokenizers", "jeepney>=0.8", "onnx", "model2vec", "mkdocs-material>=9.7,<10", "playwright"]
 
 [project.urls]
 Documentation = "https://docs.glassine.org/architecture/search/"
@@ -30,15 +32,18 @@ Source = "https://github.com/GlassineOS/search"
 
 [project.scripts]
 glassine-docs = "glassine_docs.cli:main"
+glassine-search = "glassine_search.cli:main"
+glassine-search-service = "glassine_search.service:main"
 
 [project.entry-points."mkdocs.plugins"]
 glassine-search = "glassine_docs.plugin:SearchPlugin"
 
 [tool.setuptools]
-packages = ["glassine_docs"]
+packages = ["glassine_docs", "glassine_search"]
 
 [tool.setuptools.package-data]
 glassine_docs = ["models.json", "web/*.js", "web/*.css"]
+glassine_search = ["models.json", "*.xml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -42,3 +42,20 @@ check-models: models
 # Regenerate the tokenizer golden fixtures (needs the dev extra: tokenizers).
 golden: models
 	$(PYTHON) -I tools/make-golden.py $(MODELS)
+
+# The system search service (docs/service.md): the model directory is built from the pinned
+# public model (downloads ~470 MB once into $(SEARCH_CACHE), then makes the int8 file with
+# onnxruntime) and the recorded en/de set is run against it.
+SEARCH_CACHE ?= .cache/glassine-search/hf
+SEARCH_MODELS ?= .cache/glassine-search/service-models
+.PHONY: search-model check-search-model measure-search-models
+
+search-model:
+	$(PYTHON) tools/make-search-model.py --cache $(SEARCH_CACHE) --out $(SEARCH_MODELS)
+
+check-search-model: search-model
+	GLASSINE_SEARCH_TEST_MODELS=$(SEARCH_MODELS) $(PYTHON) -m pytest -q -s --basetemp=$(TMP)/pytest tests/test_real_search_model.py
+
+# The measurement behind the model choice (public data, host CPU): prints the table.
+measure-search-models:
+	$(PYTHON) tools/measure-embedding-models.py --cache .cache/glassine-search/measure --threads 2

@@ -13,6 +13,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
+      - name: dbus-daemon (the search service's private-bus tests)
+        run: sudo apt-get update && sudo apt-get install -y dbus-daemon
       - run: pip install -e ".[build,dev]"
       - name: make check (offline; synthetic model)
         run: make check

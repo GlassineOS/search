@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.glassine.Search1
+Exec=/usr/bin/glassine-search-service
+SystemdService=glassine-search.service

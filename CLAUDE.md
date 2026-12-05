@@ -8,6 +8,9 @@ and extend the tests for new behaviour.
   tokenizer, BM25, quantization and fusion twice: change both, keep the parity tests
   bit-exact. A change to what gets embedded or stored bumps `FORMAT_VERSION` and
   `docs/format.md`.
+- `glassine_search/` (the system search service, spec 001) keeps no document text in any file:
+  tests scan its files. Interface changes go into `glassine_search/org.glassine.Search1.xml`
+  (a test compares it with the code) and `docs/service.md`. Its tests need `dbus-daemon`.
 - Models only under MIT or Apache-2.0, pinned in `glassine_docs/models.json` by revision
   and sha256. Never commit model files or other binaries (`*.bin` is blocked).
 - Only published documentation is indexed. No private notes, local paths or vendor

@@ -107,3 +107,13 @@ for bit, its candidate scores and its fused ranking against the Python side.
 
 Licence: GPL-2.0-or-later (`LICENSE`). The models are MIT-licensed by their authors and
 are not part of this repository.
+
+## The system search service
+
+`glassine_search/` is the on-device service that lets any app search its own data by meaning
+without carrying a model (spec 001): `org.glassine.Search1` on the session bus, per-app private
+collections of vectors, ids and metadata (never the text), gentle background indexing, and
+`glassine-search` for the person's own collections. The messages are in
+[`glassine_search/org.glassine.Search1.xml`](glassine_search/org.glassine.Search1.xml); how it
+works, the model measurement and the assumptions are in [docs/service.md](docs/service.md).
+Install the extra with `pip install ".[service]"`.

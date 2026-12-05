@@ -1,0 +1,175 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- SPDX-License-Identifier: GPL-2.0-or-later
+
+  org.glassine.Search1 (interface version 1, draft): the system semantic search service,
+  specs/001-semantic-search-service/spec.md. Session bus; bus name org.glassine.Search1,
+  object /org/glassine/Search1. Started on demand by the bus (activation file in data/).
+
+  Callers are identified by the system, never by an argument: the bus daemon's credentials of
+  the caller's connection, resolved to an app id. A caller the service cannot place as an
+  app gets org.glassine.Search1.Error.UnknownCaller.
+
+  COLLECTION REFERENCES. Methods named `collection` take either a plain name (the caller's
+  own) or "owner-app-id:name" (a collection another app has shared with the caller for reading;
+  only Query, IndexState are allowed on those). Names: 1-64 characters, letters, digits, . _ -
+  ("owner-app-id" is a reverse-DNS app id). A collection the caller does not own and that is
+  not shared with it does not exist for it: UnknownCollection, always.
+
+  DOCUMENT = struct (id s, text s, language s, metadata a{sv}):
+    id        unique within the collection, chosen by the owner, 1-256 bytes.
+    text      what is read now or later and then forgotten: never stored (FR-014). Not empty.
+    language  a language tag (de, en-GB, ...) or "unknown": a hint, never a filter (FR-008).
+    metadata  up to 16 fields, names [A-Za-z_][A-Za-z0-9_.-]*; values: integer, double, boolean
+              or string (<= 256 bytes). Dates and times are ISO 8601 strings of one form
+              per field ("2026-03-14", "2026-03-14T09:30:00Z"): they compare in time order.
+  The exact limits are readable through GetLimits().
+
+  FILTER (Query): a{sv}; field -> value (equal) or field -> a{sv} with the keys eq, gte, lte,
+  gt, lt (numbers with numbers, strings with strings). A document missing the field, or with
+  another type of value, is excluded. A filter never changes the order of what stays.
+
+  INDEX STATE (a{sv}): read (x) documents read; waiting (x) documents accepted and not read yet;
+  lost (x) documents accepted before a service restart that were never read (their text was not
+  kept; resubmit them); model (s) the model of the vectors answering queries; rereading (b) a
+  re-read is in progress; reread_model (s); reread_read (x) documents already read with it;
+  resubmit_requested (b) the owner is asked to resubmit (FR-022).
+
+  SCHEDULES (Submit option "schedule", SetSchedule): "idle-or-charging" (default), "idle",
+  "charging", "at:HH:MM" (from that local time, idle or charging), "now" (urgent: ignores
+  idleness; Submit only). Every schedule pauses on a low battery that is not charging.
+
+  ERRORS, all org.glassine.Search1.Error.<Name>, the message says why without any text of
+  yours: UnknownCollection, NotYours (shared with you for reading only), OverQuota,
+  TextTooLarge, InvalidArgument, ModelUnavailable, ServiceStopped, UnknownCaller, StorageFull,
+  NotAllowed. "Service stopped" on the caller's side is the bus error
+  org.freedesktop.DBus.Error.ServiceUnknown / NoReply: treat any of them as "unavailable" and
+  carry on without the service (Scenario 7).
+-->
+<node>
+  <interface name="org.glassine.Search1">
+    <!-- Making a collection that exists is not an error and changes nothing (FR-001).
+         location: "" = the service's own folder in the person's data area; otherwise a
+         relative path inside the app's own data folder, where the collection then lives
+         (FR-017). -->
+    <method name="MakeCollection">
+      <arg type="s" name="name" direction="in"/>
+      <arg type="s" name="location" direction="in"/>
+    </method>
+    <!-- Removes the collection and everything of it from storage (FR-003, FR-016). -->
+    <method name="RemoveCollection">
+      <arg type="s" name="name" direction="in"/>
+    </method>
+    <method name="ListCollections">
+      <arg type="as" name="names" direction="out"/>
+    </method>
+    <!-- Collections other apps have shared with the caller, as "owner-app-id:name". -->
+    <method name="ListShared">
+      <arg type="as" name="references" direction="out"/>
+    </method>
+    <!-- Accepts the whole batch or none of it (at most 500 documents, 4 MB of text). Returns when
+         accepted, not when read (FR-004). A document with an existing id replaces it: the old one stops
+         answering at once and the new one waits (counted in the index state) until read; one whose
+         text is unchanged is not read again (only language and metadata change).
+         options: schedule (s, see SCHEDULES), reread (b, a resubmission for the new model).
+         Returns accepted (x), skipped (x: unchanged). -->
+    <method name="Submit">
+      <arg type="s" name="collection" direction="in"/>
+      <arg type="a(sssa{sv})" name="documents" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="a{sv}" name="result" direction="out"/>
+    </method>
+    <method name="RemoveDocuments">
+      <arg type="s" name="collection" direction="in"/>
+      <arg type="as" name="ids" direction="in"/>
+      <arg type="x" name="removed" direction="out"/>
+    </method>
+    <!-- The query text is read now, not queued behind indexing. limit 0 = 10, at most 100.
+         results: (id, score, metadata), best first; score is the cosine of the vectors.
+         No text of a document is ever returned (FR-009). Also returns the index state, so the
+         caller knows how complete the answer is. -->
+    <method name="Query">
+      <arg type="s" name="collection" direction="in"/>
+      <arg type="s" name="text" direction="in"/>
+      <arg type="u" name="limit" direction="in"/>
+      <arg type="a{sv}" name="filter" direction="in"/>
+      <arg type="a(sda{sv})" name="results" direction="out"/>
+      <arg type="a{sv}" name="state" direction="out"/>
+    </method>
+    <method name="IndexState">
+      <arg type="s" name="collection" direction="in"/>
+      <arg type="a{sv}" name="state" direction="out"/>
+    </method>
+    <!-- Read-only sharing with a named app (FR-011); withdrawing takes effect at once. -->
+    <method name="Share">
+      <arg type="s" name="collection" direction="in"/>
+      <arg type="s" name="app" direction="in"/>
+    </method>
+    <method name="Unshare">
+      <arg type="s" name="collection" direction="in"/>
+      <arg type="s" name="app" direction="in"/>
+    </method>
+    <method name="Shares">
+      <arg type="s" name="collection" direction="in"/>
+      <arg type="as" name="apps" direction="out"/>
+    </method>
+    <!-- The collection's default schedule; override_waiting also resets the schedule of
+         documents already waiting (FR-021). -->
+    <method name="SetSchedule">
+      <arg type="s" name="collection" direction="in"/>
+      <arg type="s" name="schedule" direction="in"/>
+      <arg type="b" name="override_waiting" direction="in"/>
+    </method>
+    <!-- The owner says its resubmission after ResubmitRequested is complete (FR-022): the
+         collection switches to the new model, documents not resubmitted are dropped, the old
+         vectors are removed. Refused while resubmitted documents still wait to be read. -->
+    <method name="FinishReread">
+      <arg type="s" name="collection" direction="in"/>
+      <arg type="a{sv}" name="result" direction="out"/>
+    </method>
+    <method name="GetLimits">
+      <arg type="a{sv}" name="limits" direction="out"/>
+    </method>
+    <!-- The system's model: current (s), installed (as), languages (as, FR-008), path (s). -->
+    <method name="GetModel">
+      <arg type="a{sv}" name="model" direction="out"/>
+    </method>
+  </interface>
+
+  <!-- For the system settings app only (FR-011): list collections with sizes and sharing, quotas,
+       delete, app removal, models in use. Every other caller gets NotAllowed. There is no query
+       here: nobody reads another app's collection. The command-line tool uses the main
+       interface with its own identity. -->
+  <interface name="org.glassine.Search1.Admin">
+    <method name="ListCollections">
+      <!-- (app, name, documents, index bytes, kept after app removal, shared with, state) -->
+      <arg type="a(ssxxbasa{sv})" name="collections" direction="out"/>
+    </method>
+    <!-- documents, index_bytes (the quota), documents_used, index_bytes_used. -->
+    <method name="GetQuota">
+      <arg type="s" name="app" direction="in"/>
+      <arg type="a{sv}" name="quota" direction="out"/>
+    </method>
+    <!-- 0 keeps a limit as it is; both 0 restores the defaults (100,000 documents, 200 MB). -->
+    <method name="SetQuota">
+      <arg type="s" name="app" direction="in"/>
+      <arg type="x" name="documents" direction="in"/>
+      <arg type="x" name="index_bytes" direction="in"/>
+    </method>
+    <method name="DeleteCollection">
+      <arg type="s" name="app" direction="in"/>
+      <arg type="s" name="name" direction="in"/>
+    </method>
+    <!-- The system removed an app (FR-013): keep = false deletes its collections; keep = true
+         leaves them unreadable until the app comes back or the person deletes them. -->
+    <method name="AppRemoved">
+      <arg type="s" name="app" direction="in"/>
+      <arg type="b" name="keep" direction="in"/>
+      <arg type="x" name="collections" direction="out"/>
+    </method>
+    <!-- Models any collection still needs (FR-022): the others may be removed. -->
+    <method name="ModelsInUse">
+      <arg type="as" name="models" direction="out"/>
+    </method>
+  </interface>
+</node>
