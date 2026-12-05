@@ -1,0 +1,18 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<node>
+  <!-- What the SERVICE calls on an app that owns a collection needing a resubmission (FR-022):
+       a method call to the bus name equal to the app id (started by the bus if the app is
+       activatable), at the object path "/" + the app id with "." -> "/" and "-" -> "_"
+       (org.glassine.Planner -> /org/glassine/Planner), no reply expected. reason: "model"
+       (a new model: resubmit all documents with option reread, then FinishReread) or "restart"
+       (the service restarted with documents of yours unread: resubmit those). An app that
+       does not answer keeps working with the old vectors. -->
+  <interface name="org.glassine.Search1.Client">
+    <method name="ResubmitRequested">
+      <arg type="s" name="collection" direction="in"/>
+      <arg type="s" name="reason" direction="in"/>
+    </method>
+  </interface>
+</node>

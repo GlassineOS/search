@@ -1,0 +1,92 @@
+{
+ "version": 1,
+ "note": "The model of the system search service (spec 001 FR-020), chosen by tools/measure-embedding-models.py. Files are fetched from Hugging Face at the pinned revision; never committed. The int8 file is derived (recipe below); its hash depends on the onnxruntime version.",
+ "model": {
+  "id": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+  "revision": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+  "license": "Apache-2.0",
+  "onnx": "onnx/model.onnx",
+  "source_files": [
+   {
+    "path": "tokenizer.json",
+    "sha256": "2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8"
+   },
+   {
+    "path": "onnx/model.onnx",
+    "sha256": "10f7a088420252b26caf819236ca2c9d2987afd0fc06fec7553b542a5655a05a"
+   }
+  ],
+  "recipe": "onnxruntime.quantization.quantize_dynamic(weight_type=QInt8)",
+  "manifest": {
+   "id": "paraphrase-multilingual-MiniLM-L12-v2-int8",
+   "generation": 1,
+   "type": "onnx",
+   "license": "Apache-2.0",
+   "dims": 384,
+   "files": {
+    "model": "model.int8.onnx",
+    "tokenizer": "tokenizer.json"
+   },
+   "pooling": "mean",
+   "query_prefix": "",
+   "document_prefix": "",
+   "max_length": 128,
+   "part_chars": 400,
+   "languages": [
+    "ar",
+    "bg",
+    "ca",
+    "cs",
+    "da",
+    "de",
+    "el",
+    "en",
+    "es",
+    "et",
+    "fa",
+    "fi",
+    "fr",
+    "fr-ca",
+    "gl",
+    "gu",
+    "he",
+    "hi",
+    "hr",
+    "hu",
+    "hy",
+    "id",
+    "it",
+    "ja",
+    "ka",
+    "ko",
+    "ku",
+    "lt",
+    "lv",
+    "mk",
+    "mn",
+    "mr",
+    "ms",
+    "my",
+    "nb",
+    "nl",
+    "pl",
+    "pt",
+    "pt-br",
+    "ro",
+    "ru",
+    "sk",
+    "sl",
+    "sq",
+    "sr",
+    "sv",
+    "th",
+    "tr",
+    "uk",
+    "ur",
+    "vi",
+    "zh-cn",
+    "zh-tw"
+   ]
+  }
+ }
+}
