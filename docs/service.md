@@ -146,12 +146,17 @@ model.
 ## Identity (FR-032) and who may do what
 
 The service never takes an identity from an argument. The bus daemon's credentials of the
-caller's connection give process and user; a *resolver* turns that into an app id. The default
-resolver reads what a Linux session records: a Flatpak sandbox's `.flatpak-info`, or the
-systemd scope/service the app was started in (`app-<launcher>-<App.Id>-<n>.scope`).
-Callers of another user are refused. This is an assumption in place of the system's app model
-(spec: "the system can tell the service which app is calling"): an image with its own
-model replaces `glassine_search.identity.Resolver`.
+caller's connection give process and user; a *resolver* (`glassine_search.identity`) turns
+that into an app id, from what the session records about an app
+([decision 0019](https://docs.glassine.org/decisions/0019-app-identity/)): a Flatpak
+sandbox's `.flatpak-info`, else the app's own control group, which is the last name of the
+process's cgroup path (`app-<launcher>-<App.Id>-<n>.scope`; a `-` inside the id is written
+`\x2d`). On GlassineOS the launch helper `glassine-app-run` starts every app in such a group
+and the background manager keeps the name in each of its groups
+(`/glassine-bg/frozen/app-glassine-org.example.Notes-812.scope` is still
+`org.example.Notes`). systemd's launchers write the same form, so the rule is one. Only a
+reverse-DNS id counts. Callers of another user are refused. The group name is a convention,
+not a boundary between unsandboxed apps.
 
 | Caller | Main interface | Admin |
 |---|---|---|
@@ -175,8 +180,12 @@ The code does the safer reading and says so.
 1. **Waiting text vs. FR-014.** Text of documents not yet read is held in memory only
    (see "What is kept"): a restart loses it, the documents show as `lost`, and the owner is asked to resubmit
    (`ResubmitRequested(restart)`). That is how "nothing is lost" is met without keeping text.
-2. **FR-033's CLI needs an app identity.** A bare terminal is not an app, so it is refused; the
-   system's app model decides which identity a command-line tool runs as.
+2. **FR-033's CLI has an app identity of its own.** A bare terminal is not an app, so the
+   tool is `org.glassine.SearchCli` (`data/org.glassine.SearchCli.desktop`, an entry launchers
+   don't show): it starts itself again through `glassine-app-run` under that id, from
+   wherever it was started. It reaches what that id owns or was given, not the collections
+   of other apps. Where there is no launch helper it is whatever the system says, and a
+   process the system can't place is refused.
 3. **FR-011 / FR-005 settings** are the Admin interface only; the Settings UI is not here.
 
 ## Not done here

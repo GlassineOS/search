@@ -1,0 +1,10 @@
+# The app id of the command-line tool glassine-search (FR-033). The system's launch helper
+# takes only ids with an installed entry (GlassineOS/docs decision 0019); launchers don't
+# show this one.
+[Desktop Entry]
+Type=Application
+Name=Search (command line)
+Comment=List and query your own search collections from a terminal
+Exec=glassine-search
+Terminal=true
+NoDisplay=true

@@ -4,18 +4,28 @@
 It talks to the service over the session bus by the same rules as an app: the system
 identifies it, and it sees only the collections its identity owns or that were shared with
 it. A process the system cannot place as an app is refused. Read only: list, query, state.
+
+Its own identity is the app id org.glassine.SearchCli: where the system has a launch helper
+(``glassine-app-run``, GlassineOS/docs decision 0019), the tool starts itself again through
+it, as that app, wherever it was started from. So it reaches the collections that id owns or
+was given, never those of the app or terminal it was started in. Without the helper it runs
+as whatever the system says it is.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
 import sys
+from pathlib import Path
 
 from jeepney import DBusAddress, MessageType, new_method_call
 from jeepney.io.blocking import open_dbus_connection
 
 from . import BUS_NAME, IFACE, OBJECT_PATH
 from .errors import ERROR_PREFIX
+from .identity import app_id_from_cgroup
 
 ADDR = DBusAddress(OBJECT_PATH, bus_name=BUS_NAME, interface=IFACE)
 
@@ -73,7 +83,36 @@ def call(conn, member, sig="", body=()):
     return reply.body
 
 
+APP_ID = "org.glassine.SearchCli"
+APP_RUN = "glassine-app-run"
+APP_RUN_TRIED = "GLASSINE_SEARCH_CLI_AS_APP"  # set for the second start: never a third
+
+
+def start_as_app(args: list[str], proc: Path = Path("/proc")) -> None:
+    """Runs the tool again as its own app, through the system's launch helper.
+
+    Returns when there is nothing to do: already that app, no helper, or tried once.
+    """
+    if os.environ.get(APP_RUN_TRIED):
+        return
+    try:
+        if app_id_from_cgroup((proc / "self" / "cgroup").read_text()) == APP_ID:
+            return
+    except OSError:
+        pass
+    helper = shutil.which(APP_RUN)
+    if not helper:
+        return
+    os.environ[APP_RUN_TRIED] = "1"
+    try:
+        os.execv(helper, [helper, APP_ID, sys.executable, "-m", "glassine_search.cli", *args])
+    except OSError:
+        return
+
+
 def main(argv=None) -> int:
+    if argv is None:  # the installed command (tests and callers with their own argv run in place)
+        start_as_app(sys.argv[1:])
     ap = argparse.ArgumentParser(prog="glassine-search", description=__doc__)
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     sub = ap.add_subparsers(dest="cmd", required=True)
